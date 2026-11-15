@@ -32,7 +32,7 @@ describe('token', () => {
         expect(isPublicToken(first)).toBe(false)
     })
 
-    it('[API #13] 非法公開名以 TOKEN_INVALID 拒絕', () => {
+    it('[API #13][ERR #3] 非法公開名以 TOKEN_INVALID 拒絕', () => {
         expect(() => defineToken<string>()('no-namespace')).toThrowError(DocumentContextError)
         try {
             defineToken<string>()('no-namespace')

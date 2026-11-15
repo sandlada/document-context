@@ -28,7 +28,7 @@
 - 宿主 → Session 索引
 - keyed token → Session 暫存（TTL 內復甦）
 - `lifecycle: 'singleton'` 槽（**每 Application 一份**，不是整頁 JS 單例）
-- 同一套 `scopeTransport`（晚綁定、`context-request` 路徑）
+- 同一套 `scope`（晚綁定、`context-request` 路徑）
 - pending 注入表與暫停上限的計數
 
 **不得**在 module 全域放上述 mutable 狀態；隔離邊界就是 Application 實例。
@@ -65,28 +65,42 @@ SSR 細節見 [05-ssr.md](./05-ssr.md)、[09-mount-host.md](./09-mount-host.md) 
 
 **`host`** — 瀏覽器執行期的邊界：
 
-- 把 `mount` / `inject` 的目標正規成 `HostPort`
+- 把 `mount` / `inject` 的目標正規成 `Host`（透過 `HostAdapter.normalize`）
 - 排程（微任務、timeout；本庫不在動詞裡裸用 `setTimeout`）
 - 作用域傳輸與 Context Protocol（[10-events.md](./10-events.md)）
 - keyed 身分在宿主上的讀寫（`data-context-key` 等）
 
 **`ssr`**（可選）— 提供 `serverHost` 占位與伺服器專用適配。沒有 DOM、沒有 `context-request`。
 
-宏觀契約**不**內建 `persist` / storage registry；若實作仍提供 storage port，屬於實作細節，不在 [01-api.md](./01-api.md) 穩定面。
+宏觀契約**不**內建 `persist` / storage registry；這一代明確不涵蓋儲存持久化（§11.2 / `16-packaging.md`）。
 
 ## 11.4 根入口與 `@sandlada/document-context/application`
 
-套件根入口可以預先裝好一個 **`app`**：
+套件根入口預設預接線一個瀏覽器 DOM **`Application`**，並同時提供隔離實例工廠與預設實例讀寫：
 
 ```ts
-import { mount, pipe, createContext } from '@sandlada/document-context'
+import {
+    createApplication,
+    createContext,
+    getDefaultApplication,
+    mount,
+    pipe,
+    setDefaultApplication,
+} from '@sandlada/document-context'
+
+// 1) 直接使用根入口預設 Application
+const session = mount(blueprint)(element)
+
+// 2) 在瀏覽器建立預接線 DOM 的隔離實例（釋放時連同內建 adapter 一起釋放）
+const isolated = createApplication()
 ```
 
-這等價於使用**預設 ports** 的預設 Application 上的動詞。整頁若只用根入口，就共用這一份；同頁若還有自行 `createApplication` 的實例，根入口的 `mount` / `inject` **不得**與那些 Session 混用（見下方規則）。
+根入口的 `mount` / `inject` 等動詞等價於呼叫 `getDefaultApplication()`（首次呼叫時懶建立，匯入階段不碰 DOM）。同頁若還有自行 `createApplication()` 的實例，根入口動詞**不得**與那些 Session 混用（見下方規則）。
 
-內建 adapter 的 Application 另提供**便捷入口**（瀏覽器用、SSR 用各一個），使用者不必為了正常用一次而自組 adapter。
+SSR 與自組 adapters 則從專屬子路徑進入：
 
-進階用法從子路徑自行裝配：
+- `@sandlada/document-context/infrastructure/ssr` 提供預接線 `createSsrApplication()`。
+- `@sandlada/document-context/application` 提供純端口組合根 `createApplication({ host, ssr?, limits? })`（零 DOM 依賴；瀏覽器端如需自行組裝 DOM adapter，從 `@sandlada/document-context/infrastructure/dom` 匯入 `createDomHostAdapter`）：
 
 ```ts
 import { createApplication } from '@sandlada/document-context/application'
@@ -160,4 +174,4 @@ await sessionB.ready
 | `application` import `infrastructure` | 破壞可替換性與 SSR/測試邊界；DOM 細節只經 ports 進 Phase 2 |
 | 在 module 全域放 mutable 狀態 | singleton 槽、keyed 暫存表、pending 表一律歸 Application 實例 |
 
-實作清單與 agent 守則：repo 根 [`AGENTS.md`](../../AGENTS.md) §1、§3。
+實作清單與 agent 守則：repo 根 [`AGENTS.md`](../../../AGENTS.md) §1、§3。

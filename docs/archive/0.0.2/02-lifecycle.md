@@ -53,7 +53,7 @@ sequenceDiagram
 | `onAdopt` | 節點被 `adoptNode` 到另一個 Document，狀態仍是 `active` | FIFO | `void` |
 | `onDispose` | 進入 `disposed` | LIFO | `void` 或 Promise |
 
-鉤子的回傳值規則：**回傳值若是函式，即視為清理函式**；回傳 Promise 則等待它，其 resolved 值**不**當清理函式。非同步的 `onMount` 若仍需要清理，請在 Promise 內自行安排。
+鉤子的回傳值規則：**只有 `onMount` 與 `onDispose` 回傳函式時，才會登錄為清理函式**；`onSuspend`、`onResume`、`onAdopt` 不收集清理回傳值（只接受 `void` / `Promise<void>`）。任意鉤子回傳 Promise 時等待其落定，其 resolved 值**不**當清理函式。非同步的 `onMount` 若仍需要清理，請在 Promise 內自行安排。
 
 `onMount` 的清理函式只在最終銷毀時執行，順序在 `onDispose` 之前，兩者都是 LIFO。暫停不會跑這些清理。暫停時用 `onSuspend` 停下計時器與訂閱，`onResume` 再綁一次。
 

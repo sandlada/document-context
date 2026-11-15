@@ -270,11 +270,9 @@ describe('context protocol', () => {
         const host = element()
 
         const names: string[] = []
-        const observer = new MutationObserver(() => undefined)
         for (const name of ['context-mount', 'context-dispose', 'context-request']) {
             host.addEventListener(name, (event) => names.push(event.type))
         }
-        observer.disconnect()
 
         const session = app.mount(
             pipe(createContext({}), provide(themeToken, () => 'dark')),
@@ -286,5 +284,108 @@ describe('context protocol', () => {
             new Set([CONTEXT_MOUNT_EVENT, CONTEXT_DISPOSE_EVENT]),
         )
         await flush()
+    })
+
+    it('[SCOPE #7] uses 可在非權威 DOM 宿主上解析第三方 W3C Context Protocol 提供者', async () => {
+        const adapter = createDomHostAdapter()
+        const app = createApplication({ host: adapter })
+        const derivedToken = defineToken<string>('public')('app:derived')
+
+        const outer = element('section')
+        const inner = element('div')
+        outer.appendChild(inner)
+
+        outer.addEventListener(CONTEXT_REQUEST_EVENT, (event) => {
+            const detail = (event as CustomEvent<ContextRequestDetail>).detail
+            if (detail.context === 'app:theme' && !detail.multi && !detail.resolved) {
+                detail.callback('third-party-theme')
+                detail.resolved = true
+            }
+        })
+
+        const session = app.mount(
+            pipe(
+                createContext({}),
+                provide(derivedToken, ({ use }) => `used:${use(themeToken)}`, {
+                    uses: [themeToken],
+                }),
+            ),
+        )(inner)
+        await session.ready
+
+        await expect(app.inject(derivedToken)(inner)).resolves.toBe('used:third-party-theme')
+    })
+
+    it('[SCOPE #1][SCOPE #4] inject 在近親為第三方 W3C 提供者時不被遠祖 local 遮蔽', async () => {
+        const adapter = createDomHostAdapter()
+        const app = createApplication({ host: adapter })
+
+        const outer = element('section')
+        const middle = element('div')
+        const leaf = element('span')
+        outer.appendChild(middle)
+        middle.appendChild(leaf)
+
+        const outerSession = app.mount(
+            pipe(createContext({}), provide(themeToken, () => 'outer-local')),
+        )(outer)
+        await outerSession.ready
+
+        middle.addEventListener(CONTEXT_REQUEST_EVENT, (event) => {
+            const detail = (event as CustomEvent<ContextRequestDetail>).detail
+            if (detail.context === 'app:theme' && !detail.multi && !detail.resolved) {
+                detail.callback('middle-w3c')
+                detail.resolved = true
+            }
+        })
+
+        await expect(app.inject(themeToken)(leaf)).resolves.toBe('middle-w3c')
+    })
+
+    it('[SCOPE #5][SCOPE #6] injectAll 命中較近 local multi 時仍收集更遠的第三方 W3C multi', async () => {
+        const adapter = createDomHostAdapter()
+        const app = createApplication({ host: adapter })
+        const pluginToken = defineToken<string>('public')('app:plugin')
+
+        const outer = element('section')
+        const middle = element('div')
+        const inner = element('div')
+        const leaf = element('span')
+        outer.appendChild(middle)
+        middle.appendChild(inner)
+        inner.appendChild(leaf)
+
+        outer.addEventListener(CONTEXT_REQUEST_EVENT, (event) => {
+            const detail = (event as CustomEvent<ContextRequestDetail>).detail
+            if (detail.context === 'app:plugin' && detail.multi === true) {
+                detail.callback('outer-w3c')
+            }
+        })
+
+        const middleSession = app.mount(
+            pipe(
+                createContext({}),
+                provide(pluginToken, () => 'middle-a', { multi: true }),
+                provide(pluginToken, () => 'middle-b', { multi: true }),
+            ),
+        )(middle)
+        await middleSession.ready
+
+        inner.addEventListener(CONTEXT_REQUEST_EVENT, (event) => {
+            const detail = (event as CustomEvent<ContextRequestDetail>).detail
+            if (detail.context === 'app:plugin' && detail.multi === true) {
+                detail.callback('inner-w3c')
+            }
+        })
+
+        await expect(app.injectAll(pluginToken)(leaf)).resolves.toEqual([
+            'inner-w3c',
+            'middle-a',
+            'middle-b',
+            'outer-w3c',
+        ])
+        await expect(
+            app.injectAll(pluginToken, { direction: 'from-top-to-bottom' })(leaf),
+        ).resolves.toEqual(['outer-w3c', 'middle-a', 'middle-b', 'inner-w3c'])
     })
 })

@@ -48,7 +48,7 @@ flowchart BT
 
 `button` 上的 `inject(themeToken)` 得到 `dark`。
 
-`sessionAt(element)` 回傳這條鏈上最近的、狀態為 `active` 且宿主仍連線的會話。`starting` 與 `suspended` 對這條查詢不可見。`session$(element)` 是同一規則的熱流：暫停時送 `null`，恢復時再送**同一個** Session 物件。
+`sessionAt(element)` 回傳這條鏈上最近的、狀態為 `active` 且宿主仍連線的會話。`starting` 與 `suspended` 對這條查詢不可見。`session$(element)` 是依同一規則運作的**冷流（per-subscriber）**：每次訂閱先同步推出當前最近會話，暫停時送 `null`，恢復時再送**同一個** Session 物件；退訂時解除監聽（裁定 E-4）。
 
 Keyed 身分寫在宿主的 `data-context-key`。本次掛載的 token 有兩個來源：明確傳入的 `mount` 選項，或宿主上既有的屬性值。**只給其一**時以它為準；**兩者都有但不同**時依 `onConflict` 處理（預設 `throw`）——屬性上已有的值**不會**被靜默覆蓋。會話最終銷毀且屬性仍等於自己的 token 時，移除該屬性。
 
@@ -56,23 +56,24 @@ Keyed 身分寫在宿主的 `data-context-key`。本次掛載的 token 有兩個
 
 不同打包結果或多支 `<script>` 之間**不共享** JS 模組狀態，也**拿不到**另一邊 `defineToken` 回傳值的物件引用——公開 token 在 runtime 就是 **`namespace:name` 字串**，同名即同一身分；跨邊界只傳名字，不傳 import。私有 token 是物件引用，**不能**跨 script 對齊。詳見 [07-tokens.md](./07-tokens.md)。
 
-跨 bundle 的依賴解析走 **DOM 上的 Context Protocol 事件**（`context-request` / `context-mount` / `context-dispose`）：冒泡、`composed`、單值停止冒泡、多值繼續冒泡、`detail.context` 承載 token。完整傳遞規則見 [10-events.md](./10-events.md)。
+跨 bundle 的依賴解析走 **DOM 上的 Context Protocol 事件**（`context-request` / `context-mount` / `context-dispose`）：冒泡、`composed`、單值依 `detail.resolved` 終止、多值繼續冒泡且由全局 `Symbol.for` 傳輸鍵識別宿主分組、`detail.context` 承載 token。完整傳遞規則見 [10-events.md](./10-events.md)。
 
-## 3.4 斷線由誰說了算
+## 3.4 連線觀察與 `attach`
 
-預設會跟著文件觀察連線。呼叫者也可以用 `attach` 自己轉發：
+瀏覽器的連線事實由 `HostAdapter.connectivity` 集中觀察並驅動會話暫停／恢復（Canvas、嵌入式環境或測試可透過自訂 `ConnectivityPort` 提供連線訊號，見 [14-ports.md](./14-ports.md) §14.2）。呼叫者若想在**既有 Session** 上觀察這些連線轉折，使用 `attach`：
 
 ```ts
-const hooks = attach({
+const handle = attach({
     onConnect: () => {},
     onDisconnect: () => {},
     onAdopt: (owner) => {},
 })(session)
+
+// 不再觀察時手動釋放，或在 session disposed 時自動退訂（RX #7）
+handle.detach()
 ```
 
-觀察與 `attach` 說的是同一件事實。後到的那一次不再次觸發暫停或恢復。
-
-`attach` 只轉發它**加入之後**的事實：會話建立之前發生的斷線不回溯影響已建立的會話。要從掛載前就接上連線訊號，請在 `mount` 之後立刻 `attach`。
+`attach` 只轉交訂閱建立**之後**發生的連線、斷線與 `adoptNode` 事件，本身不推動狀態機轉換；當 `session` 最終 `disposed`（`abortSignal` 中止）時會自動解除訂閱，手動呼叫 `handle.detach()` 為冪等操作。
 
 節點被移進另一個 Document 時會話保持 `active`，跑 `onAdopt`，暫停表與 keyed 身分跟著走。不支援「在文件 A 暫停、在文件 B 恢復」。
 

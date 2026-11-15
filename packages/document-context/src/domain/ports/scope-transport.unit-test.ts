@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { ContextRequestDetail, ScopeTransportPort } from './scope-transport'
+import {
+    contextRequestSource,
+    type ContextRequestDetail,
+    type ScopeTransportPort,
+} from './scope-transport'
 import type { Host } from '../model/session'
 
 const host: Host = {
@@ -46,5 +50,9 @@ describe('scope transport port', () => {
         expect(detail.resolved).toBeUndefined()
         detail.resolved = true
         expect(detail.resolved).toBe(true)
+    })
+
+    it('[SCOPE #6] contextRequestSource 使用跨副本可共享的全域 Symbol.for', () => {
+        expect(contextRequestSource).toBe(Symbol.for('@sandlada/document-context/request-source@1'))
     })
 })

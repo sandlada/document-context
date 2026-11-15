@@ -4,7 +4,7 @@
 
 它不描述內部資料結構、佇列、批次或 adapter 拆檔。實作可以換任何滿足本契約的做法。
 
-[`docs/next-version-deprecated/`](../../next-version-deprecated/README.md) 與目前套件原始碼都不是本目錄的輸入。三者不一致時，以本目錄描述的產品行為為設計目標。
+舊版（`0.1.0-alpha.0` 與更早的 `docs/next-version-deprecated/`，已於 N3 切分後封存於 git 歷史 `4f0b70c`）與套件舊測試皆不再作為相容契約；本目錄描述 `0.1.x` 的產品設計與規範基準。
 
 ## 怎麼讀
 
@@ -53,7 +53,7 @@
 - **敘事**：函式式 API + 兩階段 + **ports 組合根**（見 [11-composition.md](./11-composition.md) §11.9）；不以「六邊形架構」作對外或設計 doc 主標題。
 - **依賴**：`domain` ← `application` ← `infrastructure`；**唯一**組合根裝配 `createApplication({ host, ssr? })`。
 - **取捨**：data-last 動詞與 ports **不衝突**；**禁止** `application` 直接 import DOM adapter 這類 shortcut。
-- **細節**：[`AGENTS.md`](../../../AGENTS.md) §1、`packages/document-context` 原始碼與測試；歷史「六邊形 / Clean」用語僅見 [`docs/next-version-deprecated/`](../../next-version-deprecated/README.md)。
+- **細節**：[`AGENTS.md`](../../../AGENTS.md) §1、`packages/document-context` 原始碼與測試；歷史「六邊形 / Clean」用語僅存於 git 歷史 `4f0b70c`（`docs/next-version-deprecated/`）。
 
 ## 審查記錄（非契約）
 

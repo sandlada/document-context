@@ -5,6 +5,7 @@
  */
 
 import type { HostAdapter } from '../domain/ports/host'
+import type { ContextRequestDetail } from '../domain/ports/scope-transport'
 import type { SsrPort } from '../domain/ports/ssr'
 import type { Host } from '../domain/model/session'
 import type { TokenLike } from '../domain/model/token'
@@ -85,6 +86,37 @@ export interface PendingRequest {
  * Every piece of mutable state lives here, never at module level: the host index, the keyed
  * suspension table, the singleton slots and the pending injection table.
  */
+/** Probe state for checking whether an external W3C provider sits nearer than a local one. */
+export interface SingleProbeState {
+    /** Nearest local session along the host chain where probing must stop. */
+    readonly stopAt: SessionRuntime<any>
+    /** Set to `true` once bubbling reaches `stopAt`. */
+    reachedLocal: boolean
+}
+
+/** One source group captured during interleaved multi-provider bubbling. */
+export type MultiCaptureGroup =
+    | {
+          readonly kind: 'local'
+          readonly session: SessionRuntime<any>
+          readonly registrations: readonly ProviderRegistration[]
+      }
+    | {
+          readonly kind: 'foreign'
+          readonly source: unknown
+          readonly values: unknown[]
+      }
+
+/** Capture state for collecting multi-provider groups in DOM bubbling order. */
+export interface MultiCaptureState {
+    /** Ordered groups recorded as the context request bubbles. */
+    readonly groups: MultiCaptureGroup[]
+    /** Local sessions already recorded during bubbling. */
+    readonly visitedLocalSessions: Set<SessionRuntime<any>>
+    /** Foreign response groups keyed by transport `source`. */
+    readonly foreignBySource: Map<unknown, Extract<MultiCaptureGroup, { readonly kind: 'foreign' }>>
+}
+
 export interface ApplicationRuntime {
     /** The ports this application was built with. */
     readonly ports: ApplicationPorts
@@ -102,6 +134,10 @@ export interface ApplicationRuntime {
     readonly singletonRegistrations: Map<TokenLike, ProviderRegistration>
     /** Pending injection requests. */
     readonly pending: Set<PendingRequest>
+    /** In-flight single-value probes keyed by request detail. */
+    readonly activeSingleProbes: Map<ContextRequestDetail, SingleProbeState>
+    /** In-flight multi-value captures keyed by request detail. */
+    readonly activeMultiCaptures: Map<ContextRequestDetail, MultiCaptureState>
     /** The order in which keyed sessions were suspended. */
     readonly suspendedOrder: string[]
     /** Whether the application was released. */

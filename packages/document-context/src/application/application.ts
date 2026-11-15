@@ -11,7 +11,16 @@ import { DocumentContextError } from '../domain/model/errors'
 import type { Blueprint, ProviderRegistration } from '../domain/model/blueprint'
 import type { Host, LateTarget, MountTarget, Session } from '../domain/model/session'
 import type { RegisteredService, TokenLike } from '../domain/model/token'
-import type { ApplicationLimits, ApplicationPorts, CacheSlot, PendingRequest, ProviderCacheKey } from './context'
+import type {
+    ApplicationLimits,
+    ApplicationPorts,
+    CacheSlot,
+    MultiCaptureState,
+    PendingRequest,
+    ProviderCacheKey,
+    SingleProbeState,
+} from './context'
+import type { ContextRequestDetail } from '../domain/ports/scope-transport'
 import type { SessionRuntime } from './session'
 import { mountSession, type MountOptions } from './api/mount'
 import { injectToken, injectToken$, type InjectOptions } from './api/inject'
@@ -252,6 +261,8 @@ class ApplicationImpl<THost extends Host, TTarget> implements Application<THost,
     readonly singletonOwners = new Map<TokenLike, SessionRuntime<any>>()
     readonly singletonRegistrations = new Map<TokenLike, ProviderRegistration>()
     readonly pending = new Set<PendingRequest>()
+    readonly activeSingleProbes = new Map<ContextRequestDetail, SingleProbeState>()
+    readonly activeMultiCaptures = new Map<ContextRequestDetail, MultiCaptureState>()
     readonly suspendedOrder: string[] = []
     released = false
 
@@ -388,8 +399,17 @@ class ApplicationImpl<THost extends Host, TTarget> implements Application<THost,
     attach(config: AttachConfig): (session: Session<any, any>) => AttachHandle {
         return (session: Session<any, any>): AttachHandle => {
             const owned = assertOwnedSession(this, session)
+            if (owned.isDisposed || owned.abortController.signal.aborted) {
+                return {
+                    detach: () => undefined,
+                }
+            }
             const { connectivity } = this.ports.host
+            let detached = false
             const unsubscribe = connectivity.subscribe(owned.adapterHost, (connected, adoptedDoc) => {
+                if (detached) {
+                    return
+                }
                 if (adoptedDoc !== undefined) {
                     config.onAdopt?.(adoptedDoc)
                     if (!connected) {
@@ -403,8 +423,17 @@ class ApplicationImpl<THost extends Host, TTarget> implements Application<THost,
                     config.onDisconnect?.()
                 }
             })
+            const detach = (): void => {
+                if (detached) {
+                    return
+                }
+                detached = true
+                owned.abortController.signal.removeEventListener('abort', detach)
+                unsubscribe()
+            }
+            owned.abortController.signal.addEventListener('abort', detach, { once: true })
             return {
-                detach: unsubscribe,
+                detach,
             }
         }
     }
@@ -445,7 +474,8 @@ class ApplicationImpl<THost extends Host, TTarget> implements Application<THost,
  *
  * @example
  * ```ts
- * import { createContext, createApplication } from '@sandlada/document-context'
+ * import { createContext } from '@sandlada/document-context'
+ * import { createApplication } from '@sandlada/document-context/application'
  * import { createDomHostAdapter } from '@sandlada/document-context/infrastructure/dom'
  *
  * // Create custom isolated application instance

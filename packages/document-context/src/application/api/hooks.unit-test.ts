@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createContext, pipe } from '../../domain/model/blueprint'
+import { createTestApplication } from '../testing/fakes'
 import { onAdopt, onDispose, onMount, onResume, onSuspend } from './hooks'
 
 describe('hook operators', () => {
@@ -39,5 +40,28 @@ describe('hook operators', () => {
 
         expect(result).not.toBe(source)
         expect(source.hooks).toHaveLength(0)
+    })
+
+    it('[RX #7] attach 在 session dispose 時自動退訂連線監聽', async () => {
+        const { app, adapter } = createTestApplication()
+        const host = adapter.createHost()
+        const session = app.mount(createContext({ count: 0 }), { token: 'app:attach-rx7' })(host)
+        await session.ready
+
+        const events: string[] = []
+        app.attach({
+            onConnect: () => events.push('connect'),
+            onDisconnect: () => events.push('disconnect'),
+            onAdopt: () => events.push('adopt'),
+        })(session)
+
+        adapter.setConnected(host, false)
+        expect(events).toEqual(['disconnect'])
+
+        app.dispose(session)
+        adapter.setConnected(host, true)
+        adapter.setConnected(host, false)
+
+        expect(events).toEqual(['disconnect'])
     })
 })

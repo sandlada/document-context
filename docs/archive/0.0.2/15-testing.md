@@ -147,8 +147,8 @@ it('[LC #3] 斷線後先經一次微任務重掛確認，節點仍在文件中�
 | `LC #2` | runtime | `src/application/api/mount.unit-test.ts` | `ready 在 eager 與 onMount 之後才 fulfill` |
 | `LC #2` | runtime | `src/application/api/mount.unit-test.ts` | `初始化期間確認斷線的 keyed 會話轉 suspended 並 fulfill` |
 | `LC #3` | runtime | `src/application/lifecycle/disconnect.unit-test.ts` | `斷線後先做一次微任務重掛確認` |
-| `LC #3` | runtime | `src/infrastructure/dom/observer.integration-test.ts` | `斷線由排程埠上的重檢確認` |
-| `LC #3` | runtime | `src/infrastructure/dom/observer.integration-test.ts` | `搬家不算斷線` |
+| `LC #3` | runtime | `test/integration/dom/observer.integration-test.ts` | `斷線由排程埠上的重檢確認` |
+| `LC #3` | runtime | `test/integration/dom/observer.integration-test.ts` | `搬家不算斷線` |
 | `LC #4` | runtime | `src/application/lifecycle/disconnect.unit-test.ts` | `匿名會話確認斷線即 dispose` |
 | `LC #4` | runtime | `src/application/lifecycle/disconnect.unit-test.ts` | `keyed 會話確認斷線轉 suspended 並保留狀態` |
 | `LC #5` | runtime | `src/application/lifecycle/resume.unit-test.ts` | `TTL 內同 token 回到新宿主可恢復且狀態保留` |
@@ -162,18 +162,18 @@ it('[LC #3] 斷線後先經一次微任務重掛確認，節點仍在文件中�
 | `LC #9` | runtime | `src/application/lifecycle/hooks.unit-test.ts` | `onSuspend 失敗只進 errors$ 且其餘鉤子繼續` |
 | `LC #10` | runtime | `src/application/api/dispose.unit-test.ts` | `dispose 同步中止 abort 邊界` |
 | `LC #10` | runtime | `src/application/api/dispose.unit-test.ts` | `asyncDispose 等待非同步清理` |
-| `LC #11` | runtime | `src/infrastructure/dom/context-protocol.integration-test.ts` | `恢復時重新派發 context-mount` |
+| `LC #11` | runtime | `test/integration/dom/context-protocol.integration-test.ts` | `恢復時重新派發 context-mount` |
 | `LC #12` | runtime | `src/application/api/update.unit-test.ts` | `starting 期間的 update 依序重放` |
 | `LC #13` | runtime | `src/application/api/mount.unit-test.ts` | `reset 以舊當前狀態作種子且順序不變` |
-| `SCOPE #1` | runtime | `src/infrastructure/dom/scope-transport.integration-test.ts` | `單值注入近者勝` |
-| `SCOPE #1` | runtime | `src/infrastructure/dom/scope-transport.integration-test.ts` | `存在 multi 註冊時單值注入仍 nearest-wins` |
-| `SCOPE #2` | runtime | `src/infrastructure/dom/scope-transport.integration-test.ts` | `作用域鏈不跨 Document 邊界` |
+| `SCOPE #1` | runtime | `test/integration/dom/scope-transport.integration-test.ts` | `單值注入近者勝` |
+| `SCOPE #1` | runtime | `test/integration/dom/scope-transport.integration-test.ts` | `存在 multi 註冊時單值注入仍 nearest-wins` |
+| `SCOPE #2` | runtime | `test/integration/dom/scope-transport.integration-test.ts` | `作用域鏈不跨 Document 邊界` |
 | `SCOPE #3` | runtime（契約） | `src/application/application/isolation.unit-test.ts` | `同 Application 解析不產生 context-request 事件` |
-| `SCOPE #4` | runtime | `src/infrastructure/dom/context-protocol.integration-test.ts` | `單值請求以 detail.resolved 終止` |
-| `SCOPE #4` | runtime | `src/integration/third-party-stop-propagation.integration-test.ts` | `第三方 stopPropagation 不破壞本庫解析` |
-| `SCOPE #4` | runtime | `src/integration/cross-bundle.integration-test.ts` | `兩個 Application 在同一份 Document 雙向解析字串 token` |
-| `SCOPE #4` | runtime | `src/integration/cross-bundle.integration-test.ts` | `跨 Application 的 nearest-wins 由冒泡順序決定` |
-| `SCOPE #4` | runtime | `src/integration/cross-bundle.integration-test.ts` | `私有 token 不跨 Application` |
+| `SCOPE #4` | runtime | `test/integration/dom/context-protocol.integration-test.ts` | `單值請求以 detail.resolved 終止` |
+| `SCOPE #4` | runtime | `test/integration/third-party-stop-propagation.integration-test.ts` | `第三方 stopPropagation 不破壞本庫解析` |
+| `SCOPE #4` | runtime | `test/integration/cross-bundle.integration-test.ts` | `兩個 Application 在同一份 Document 雙向解析字串 token` |
+| `SCOPE #4` | runtime | `test/integration/cross-bundle.integration-test.ts` | `跨 Application 的 nearest-wins 由冒泡順序決定` |
+| `SCOPE #4` | runtime | `test/integration/cross-bundle.integration-test.ts` | `私有 token 不跨 Application` |
 | `SCOPE #5` | runtime | `src/application/api/inject-all.unit-test.ts` | `injectAll 只收集 multi 註冊` |
 | `SCOPE #6` | runtime | `src/application/api/inject-all.unit-test.ts` | `預設近到遠 / from-top-to-bottom 反向` |
 | `SCOPE #6` | runtime | `src/application/api/inject-all.unit-test.ts` | `同一宿主的多筆 multi 保持註冊順序` |
@@ -186,10 +186,10 @@ it('[LC #3] 斷線後先經一次微任務重掛確認，節點仍在文件中�
 | `SCOPE #9` | runtime | `src/application/scopes/lifecycle.unit-test.ts` | `transient 每次注入重新呼叫工廠` |
 | `SCOPE #10` | runtime | `src/application/scopes/lifecycle.unit-test.ts` | `進行中的 Promise 合併為同一個` |
 | `SCOPE #10` | runtime | `src/application/scopes/lifecycle.unit-test.ts` | `拒絕後清快取可重試` |
-| `SCOPE #11` | runtime | `src/infrastructure/dom/host-adapter.integration-test.ts` | `keyed 身分寫回宿主並在銷毀時移除` |
-| `SCOPE #11` | runtime | `src/infrastructure/dom/host-adapter.integration-test.ts` | `非法 key 名以 TOKEN_INVALID 拒絕` |
+| `SCOPE #11` | runtime | `test/integration/dom/host-adapter.integration-test.ts` | `keyed 身分寫回宿主並在銷毀時移除` |
+| `SCOPE #11` | runtime | `test/integration/dom/host-adapter.integration-test.ts` | `非法 key 名以 TOKEN_INVALID 拒絕` |
 | `SCOPE #12` | runtime | `src/application/api/inject.unit-test.ts` | `Session 目標無提供者時立即拒絕` |
-| `SCOPE #12` | runtime | `src/infrastructure/dom/late-binding.integration-test.ts` | `元素目標在提供者出現前保持 pending` |
+| `SCOPE #12` | runtime | `test/integration/dom/late-binding.integration-test.ts` | `元素目標在提供者出現前保持 pending` |
 | `SCOPE #13` | runtime | `src/application/api/inject.unit-test.ts` | `pending 溢位以 PENDING_LIMIT_EXCEEDED 拒絕` |
 | `SCOPE #14` | runtime | `src/application/application/isolation.unit-test.ts` | `跨 Application 操作同一 Session 被拒絕` |
 | `API #1` | runtime | `src/domain/model/blueprint.unit-test.ts` | `藍圖運算子為 data-last 且例外只有四類` |
@@ -203,25 +203,25 @@ it('[LC #3] 斷線後先經一次微任務重掛確認，節點仍在文件中�
 | `API #7` | runtime | `src/domain/model/blueprint.unit-test.ts` | `createContext 複製初始狀態` |
 | `API #8` | runtime | `src/application/api/update.unit-test.ts` | `suspended 期間仍可更新且訂閱者收到推送` |
 | `API #9` | runtime | `src/application/api/read.unit-test.ts` | `read 同步回傳當下快照` |
-| `API #9` | runtime | `src/e2e/counter-flow.e2e-test.ts` | `掛載 → 注入 → 更新 → DOM 反映 → 銷毀` |
-| `API #3` | runtime | `src/e2e/counter-flow.e2e-test.ts` | `按鈕事件透過 host.on 觸發狀態更新` |
+| `API #9` | runtime | `test/e2e/counter-flow.e2e-test.ts` | `掛載 → 注入 → 更新 → DOM 反映 → 銷毀` |
+| `API #3` | runtime | `test/e2e/counter-flow.e2e-test.ts` | `按鈕事件透過 host.on 觸發狀態更新` |
 | `API #10` | 型別 | `typecheck:test` | `inject 家族不接受 signal 與 timeoutMs` |
 | `API #11` | runtime | `src/application/api/inject-all.unit-test.ts` | `Session 目標的空多值立即以 [] 結束` |
-| `API #11` | runtime | `src/infrastructure/dom/late-binding.integration-test.ts` | `元素目標的空多值永不結案` |
+| `API #11` | runtime | `test/integration/dom/late-binding.integration-test.ts` | `元素目標的空多值永不結案` |
 | `API #12` | runtime | `src/domain/model/token.unit-test.ts` | `defineToken 冪等且 runtime 為字串` |
 | `API #13` | runtime | `src/domain/model/token.unit-test.ts` | `非法公開名以 TOKEN_INVALID 拒絕` |
-| `API #14` | runtime | `src/infrastructure/dom/host-adapter.integration-test.ts` | `未連線元素拋 UNCONNECTED_HOST` |
-| `API #14` | runtime | `src/infrastructure/dom/host-adapter.integration-test.ts` | `非元素拋 HOST_INVALID` |
+| `API #14` | runtime | `test/integration/dom/host-adapter.integration-test.ts` | `未連線元素拋 UNCONNECTED_HOST` |
+| `API #14` | runtime | `test/integration/dom/host-adapter.integration-test.ts` | `非元素拋 HOST_INVALID` |
 | `API #15` | runtime | `src/application/api/mount.unit-test.ts` | `Infinity 未搭配 pinned 拋 INVALID_OPTIONS` |
 | `API #16` | runtime | `src/application/api/mount.unit-test.ts` | `starting 期間 abort 使 ready 以 signal.reason 拒絕` |
 | `API #17` | runtime | `src/application/api/mount.unit-test.ts` | `跨宿主同 keyed token 拋 KEYED_CONFLICT` |
 | `API #17` | runtime | `src/application/api/mount.unit-test.ts` | `replace 銷毀舊會話且不經過 suspended` |
 | `API #18` | runtime | `src/application/api/inject.unit-test.ts` | `對 disposed 會話注入以 DISPOSED_SESSION 拒絕` |
-| `API #19` | runtime | `src/infrastructure/ssr/index.integration-test.ts` | `SSR 上不支援元素目標` |
-| `API #19` | runtime | `src/infrastructure/ssr/index.integration-test.ts` | `SSR 上以 Session 為目標可以解析` |
-| `LC #9` | runtime | `src/infrastructure/ssr/index.integration-test.ts` | `伺服器不跑 onMount / onSuspend / onResume 但跑 onDispose` |
-| `PORT #3` | runtime | `src/infrastructure/ssr/index.integration-test.ts` | `每個請求各自一個 Application 且互不共享狀態` |
-| `RX #7` | runtime | `src/infrastructure/ssr/index.integration-test.ts` | `釋放是冪等且釋放後沒有殘留` |
+| `API #19` | runtime | `test/integration/ssr/index.integration-test.ts` | `SSR 上不支援元素目標` |
+| `API #19` | runtime | `test/integration/ssr/index.integration-test.ts` | `SSR 上以 Session 為目標可以解析` |
+| `LC #9` | runtime | `test/integration/ssr/index.integration-test.ts` | `伺服器不跑 onMount / onSuspend / onResume 但跑 onDispose` |
+| `PORT #3` | runtime | `test/integration/ssr/index.integration-test.ts` | `每個請求各自一個 Application 且互不共享狀態` |
+| `RX #7` | runtime | `test/integration/ssr/index.integration-test.ts` | `釋放是冪等且釋放後沒有殘留` |
 | `API #20` | runtime | `src/application/api/read.unit-test.ts` | `ready 後狀態仍可變` |
 | `RX #1` | runtime | `src/application/streams/state.unit-test.ts` | `state$ 為熱流且新訂閱立即取得當前快照` |
 | `RX #2` | runtime | `src/application/streams/state.unit-test.ts` | `推送同步發生且引用相同不推送` |
@@ -232,8 +232,8 @@ it('[LC #3] 斷線後先經一次微任務重掛確認，節點仍在文件中�
 | `RX #6` | runtime | `src/application/api/inject-all.unit-test.ts` | `inject$ 為冷流且 resolve-once` |
 | `RX #7` | runtime | `src/application/streams/state.unit-test.ts` | `銷毀後無活動訂閱` |
 | `RX #8` | 靜態 + runtime | 排程埠檢查 / `src/application/scheduling.unit-test.ts` | `時間行為經排程埠且狀態推送不經排程` |
-| `RX #9` | runtime | `src/infrastructure/dom/session-stream.integration-test.ts` | `session$ 只認 active` |
-| `RX #9` | runtime | `src/infrastructure/dom/session-stream.integration-test.ts` | `恢復送回同一物件` |
+| `RX #9` | runtime | `test/integration/dom/session-stream.integration-test.ts` | `session$ 只認 active` |
+| `RX #9` | runtime | `test/integration/dom/session-stream.integration-test.ts` | `恢復送回同一物件` |
 | `RX #10` | runtime | `src/application/api/inject.unit-test.ts` | `取消不寫入 errors$` |
 | `PORT #1` | 靜態 | 匯入邊界規則 | `domain 不得 import application / infrastructure` |
 | `PORT #1` | runtime | `src/index.unit-test.ts` | `根入口在 Node 環境匯入不觸及 DOM 全域` |
@@ -277,12 +277,13 @@ it('[LC #3] 斷線後先經一次微任務重掛確認，節點仍在文件中�
 
 | 裁定 ID | 主題 | 處置方向 | 裁決結論與依據 | 影響範圍 |
 | :--- | :--- | :--- | :--- | :--- |
-| **C-2** | 根入口匯出 `createApplication` | **改程式碼** | `AGENTS.md` §1 明定單一組合根 `src/index.ts` 裝配 ports 至 `createApplication({ host, ssr? })`。根入口匯出已接線版本（`RootApplicationOptions`），`./application` 維持純粹 port 注入版。 | `src/index.ts`、`01-api.md`、`18-recipes.md`、`16-packaging.md` |
-| **C-3** | 根入口 `mount` 對 `serverHost` 支援 | **改文件** | 根入口預設為瀏覽器環境 Application，SSR 掛載應明確透過 `createApplication({ ssr })` 或 `createSsrApplication()`，保持責任單純。 | `09-mount-host.md` §9.3、`18-recipes.md` §18.8 |
+| **C-2** | 根入口匯出 `createApplication` | **已落地** | `AGENTS.md` §1 明定單一組合根 `src/index.ts` 裝配 ports 至 `createApplication({ host, ssr? })`。根入口匯出預接線版本 `createApplication(options?: DomApplicationOptions)`，`./application` 維持純粹 port 注入版 `createApplication(ports)`。 | `src/index.ts`、`01-api.md`、`18-recipes.md`、`16-packaging.md` |
+| **C-3** | 根入口 `mount` 對 `serverHost` 支援 | **改文件** | 根入口預設為瀏覽器環境 Application，SSR 掛載應明確透過 `createSsrApplication()`（或 `./application` + `./infrastructure/ssr`），保持責任單純。 | `05-ssr.md`、`09-mount-host.md` §9.3、`18-recipes.md` §18.8 |
 | **D-5** | DOM provider 索引歸屬 Application vs Document | **改文件** | 索引維持 Document 級。這是跨 bundle / 跨 Application 依賴解析與 nearest-wins 冒泡的前提，實作具備清晰防禦機制。更新歸屬表標記為「環境級（Document）」。 | `14-ports.md` §14.6、`PORT #6` |
-| **E-1** | `MOUNT_ABORTED` 錯誤碼存廢 | **改文件／代碼廢止** | `MountOptions.signal` 中止時，平台標準慣例為 `ready` 以 `signal.reason` 拒絕，不另行包裝獨立錯誤碼。廢止 `MOUNT_ABORTED`。 | `12-errors.md`、`17-migration.md`、`src/domain/model/errors.ts` |
-| **E-2** | 快照不可變性保證 | **改文件** | 不凍結快照為效能取捨。語意定為「種子在 `createContext` 複製；呼叫者不得主動修改回傳快照（無 Object.freeze 硬保證）」。 | `01-api.md` §1.5、`13-reactivity.md` §13.2、`API #7` |
+| **E-1** | `MOUNT_ABORTED` 錯誤碼存廢 | **已落地** | `MountOptions.signal` 中止時，平台標準慣例為 `ready` 以 `signal.reason` 拒絕，不另行包裝獨立錯誤碼。已於代碼與文件廢止 `MOUNT_ABORTED`。 | `12-errors.md`、`17-migration.md`、`src/domain/model/errors.ts` |
+| **E-2** | 快照不可變性保證 | **改文件** | 不凍結快照為效能取捨。語意定為「種子在 `createContext` 複製；呼叫者不得主動修改回傳快照（無 `Object.freeze` 硬保證）」。 | `01-api.md` §1.5、`13-reactivity.md` §13.2、`API #7` |
 | **E-3** | 暫停期 `native()` 是否拋出 `HOST_INVALID` | **改文件** | DOM 節點回收與否無法在 JS 層可靠判定。`native()` 永遠解參考回傳宿主元素，刪除拋錯條款。 | `12-errors.md` §12.3、§12.4 |
+| **E-4** | `session$` 冷熱串流語意 | **改文件** | `session$` 為冷流，每次訂閱重新掛載並立即推送當前最近會話，退訂時即釋放 DOM 觀察監聽，確保無訂閱零洩漏（`RX #7`、`RX #9`）。 | `03-dom.md` §3.4、`13-reactivity.md` §13.1、§13.5 |
 
 ---
 
@@ -483,6 +484,7 @@ happy-dom **不是**真實瀏覽器。以下案例**不得**在 happy-dom 裡寫
 | `PW-4` | 真實 `requestAnimationFrame` 的時序 | 無真實影格迴圈 | 只用微任務退化路徑（`PORT` 契約允許）；影格時序留待 | ✅ `test/browser/pw-4-5-lifecycle-microtask.spec.ts` |
 | `PW-5` | `MutationObserver` 的真實批次與 microtask checkpoint | 批次時機與瀏覽器不同 | 斷線語意以**假 connectivity** 驅動，不依賴真實 observer 時序 | ✅ `test/browser/pw-4-5-lifecycle-microtask.spec.ts` |
 | `PW-6` | iframe 內的另一份 Document | 跨 Document 的鏈規則只能靠「不跨邊界」斷言 | 鏈不跨 Document 的規則由 `SCOPE #2` 覆蓋 | ✅ `test/browser/pw-6-cross-iframe.spec.ts` |
+| `PW-7` | **真實雙重 bundle ESM 隔離與跨 bundle 解析** | happy-dom 同環境較難驗證 Vite/ESM 獨立打包產物間的 Symbol 互通性 | 透過 Vite 中介層獨立打包兩份 bundle（共用 `rxjs`），驗證公開字串 token 跨 bundle 互通與 `private` token 隔離（`SCOPE #4` / `SCOPE #14`） | ✅ `test/browser/pw-7-cross-bundle.spec.ts` |
 
 > Playwright 端到端真實瀏覽器測試已建立於 `test/browser/*.spec.ts`，執行指令為 `pnpm run test:browser` 或 `pnpm run test:e2e:browser`。
 
@@ -502,7 +504,7 @@ pnpm run build            # 5. 產物
 
 順序的理由：型別錯誤會讓後面的失敗訊息失真（測試編譯不過時，執行期失敗沒有診斷價值）；產物檢查必須在測試全綠之後，否則會把「實作錯」與「打包錯」混在一起。
 
-> 目前 repo 根腳本仍指向凍結的舊套件；下一代落地後翻轉（見 [`AGENTS.md`](../../AGENTS.md) §2 與 [`TASK.md`](../../TASK.md) N3）。
+> 根腳本已於 N3 翻轉並指向 `@sandlada/document-context`（見 [`AGENTS.md`](../../../AGENTS.md) §2）。
 
 ### 15.10.2 必須覆蓋的路徑
 

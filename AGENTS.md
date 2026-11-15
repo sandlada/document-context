@@ -23,7 +23,7 @@ The library is a **function-first, DOM-hosted IoC and reactive state** package w
 2. **Zero-leak lifecycle** — centralized observer, keyed suspension/resuscitation, abort-bounded subscriptions.
 3. **RxJS first-class** — `state$`, `errors$`, `lifecycle$`; required peer `rxjs`.
 4. **Strict layering** — `domain` (zero DOM) ← `application` ← `infrastructure`; **single composition root** at `packages/document-context/src/index.ts` wires adapters into `createApplication({ host, ssr? })`. Do **not** frame the product as “hexagonal architecture” in user-facing copy; the maintainer story is **function-first API + two-phase model + ports at the composition root** (aligned with [`docs/archive/0.0.2/`](./docs/archive/0.0.2/README.md) `00`–`11`). Functional data-last verbs and ports are complementary; **`application` must not import infrastructure** (no DOM-adapter shortcuts).
-5. **Domain ports** — `HostPort`, `SchedulerPort`, `ScopeTransportPort` (and tests via fake ports). Implementation detail lives under `packages/document-context/src/domain/ports` and `infrastructure/*`.
+5. **Domain ports** — `HostAdapter` (`ConnectivityPort`, `TokensPort`), `SchedulerPort`, `ScopeTransportPort`, `SsrPort` (and tests via fake ports). Implementation detail lives under `packages/document-context/src/domain/ports` and `infrastructure/*`.
 6. **Late-binding DI** — `inject` / `inject$` / `injectAll`; the legacy `*Sync` tier is **removed** in the next generation, not deprecated.
 7. **No built-in DOM bridge** — the library provides state and lifecycle; users compose DOM updates via streams (see [01-api §1.7](./docs/archive/0.0.2/01-api.md)).
 
@@ -65,7 +65,7 @@ Use `defineToken<T>('public')('namespace:name')` or `defineToken<T>('private')(n
 
 ### Package exports
 
-Root `.` re-exports wired verbs. The subpath map is **fixed**: `.`, `./application`, `./domain`, `./infrastructure/dom`, `./infrastructure/ssr`, `./package.json` (see [11-composition §11.4](./docs/archive/0.0.2/11-composition.md) and [16-packaging §16.1](./docs/archive/0.0.2/16-packaging.md)). The legacy `./infrastructure/storage` subpath has no counterpart in the next generation — storage is explicitly out of scope.
+Root `.` re-exports wired verbs plus pre-wired `createApplication(options?)`, `getDefaultApplication()`, and `setDefaultApplication()`. The subpath map is **fixed**: `.`, `./application`, `./domain`, `./infrastructure/dom`, `./infrastructure/ssr`, `./package.json` (see [11-composition §11.4](./docs/archive/0.0.2/11-composition.md) and [16-packaging §16.1](./docs/archive/0.0.2/16-packaging.md)). The legacy `./infrastructure/storage` subpath has no counterpart in the next generation — storage is explicitly out of scope.
 
 ---
 
@@ -85,7 +85,7 @@ pnpm run site:dev
 Package-level checks (from `packages/document-context`):
 
 ```bash
-pnpm exec vitest run                          # unit → integration → e2e (40 files / 182 tests)
+pnpm exec vitest run                          # unit → integration → e2e (45 files / 330 tests)
 pnpm exec tsc --noEmit -p tsconfig.json       # source types
 pnpm exec tsc --project tsconfig.build.json --noEmit
 pnpm exec tsc --project tsconfig.test.json --noEmit

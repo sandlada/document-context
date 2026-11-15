@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { createContext, pipe } from '../../domain/model/blueprint'
-import { onDispose, onMount, onSuspend } from '../api/hooks'
+import { createContext, pipe, type HookFn } from '../../domain/model/blueprint'
+import { onAdopt, onDispose, onMount, onResume, onSuspend } from '../api/hooks'
 import { createTestApplication } from '../testing/fakes'
 
 describe('hook execution', () => {
@@ -51,7 +51,7 @@ describe('hook execution', () => {
         expect(order).toEqual(['dispose', 'cleanup'])
     })
 
-    it('[LC #9] onDispose 的 Promise 拒絕進入 errors$', async () => {
+    it('[LC #9][ERR #9] onDispose 的 Promise 拒絕進入 errors$', async () => {
         const { app, adapter } = createTestApplication()
         const session = app.mount(
             pipe(
@@ -184,5 +184,42 @@ describe('hook execution', () => {
 
         expect(order).toEqual(['suspend', 'dispose'])
         expect(session.status).toBe('disposed')
+    })
+
+    it('[LC #8] onSuspend / onResume / onAdopt 回傳的函式不註冊為 cleanup', async () => {
+        let nonMountCleanups = 0
+        const spuriousCleanup = (): (() => void) => {
+            return () => {
+                nonMountCleanups += 1
+            }
+        }
+        const blueprint = pipe(
+            createContext({ count: 0 }),
+            onSuspend(spuriousCleanup as unknown as HookFn),
+            onResume(spuriousCleanup as unknown as HookFn),
+            onAdopt(spuriousCleanup as unknown as HookFn),
+        )
+
+        const { app, adapter } = createTestApplication()
+        const host = adapter.createHost()
+        const session = app.mount(blueprint, { token: 'app:no-spurious-cleanup' })(host)
+        await session.ready
+
+        for (let cycle = 0; cycle < 3; cycle += 1) {
+            adapter.setConnected(host, false)
+            await adapter.clock.flushMicrotasks()
+            expect(session.status).toBe('suspended')
+
+            adapter.setConnected(host, true)
+            app.mount(blueprint, { token: 'app:no-spurious-cleanup' })(host)
+            await Promise.resolve()
+            expect(session.status).toBe('active')
+        }
+
+        host.setParent(adapter.createHost())
+        await Promise.resolve()
+
+        app.dispose(session)
+        expect(nonMountCleanups).toBe(0)
     })
 })

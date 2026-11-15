@@ -36,7 +36,7 @@ describe('root entry', () => {
         }
     })
 
-    it('[PORT #1] Node 上呼叫瀏覽器專屬路徑拋明確錯誤', async () => {
+    it('[PORT #1][ERR #2] Node 上呼叫瀏覽器專屬路徑拋明確錯誤', async () => {
         vi.resetModules()
         const root = await import('./index')
 
@@ -63,5 +63,27 @@ describe('root entry', () => {
         expect(blueprint.state).toEqual({ count: 0 })
         expect(blueprint.providers).toHaveLength(1)
         expect(blueprint.providers[0]?.token).toBe('app:node')
+    })
+
+    it('[PORT #1][ERR #2] 根入口 createApplication 在 Node 無 DOM 時不提前碰觸全域並拋 HOST_INVALID', async () => {
+        vi.resetModules()
+        const root = await import('./index') as typeof import('./index') & {
+            createApplication?: () => unknown
+        }
+
+        expect(typeof root.createApplication).toBe('function')
+        for (const run of [
+            () => root.createApplication?.(),
+            () => root.read((state: unknown) => state)({} as never),
+            () => root.update({})( {} as never ),
+            () => root.dispose({} as never),
+        ]) {
+            expect(run).toThrow()
+            try {
+                run()
+            } catch (error) {
+                expect((error as DocumentContextError).code).toBe('HOST_INVALID')
+            }
+        }
     })
 })

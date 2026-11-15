@@ -22,6 +22,7 @@ import type { SessionRuntime } from '../session'
  */
 export async function runHooks(session: SessionRuntime<any>, type: HookType): Promise<void> {
     const fatal = type === 'mount'
+    const allowCleanup = type === 'mount'
     for (const hook of session.blueprint.hooks) {
         if (session.isDisposed || (fatal && session.status !== 'starting')) {
             return
@@ -29,7 +30,7 @@ export async function runHooks(session: SessionRuntime<any>, type: HookType): Pr
         if (hook.type !== type) {
             continue
         }
-        await invokeHook(session, hook.hook, fatal)
+        await invokeHook(session, hook.hook, fatal, allowCleanup)
     }
 }
 
@@ -70,7 +71,9 @@ export function settleHooks(
                 continue
             }
             if (typeof result === 'function') {
-                session.cleanups.push(result)
+                if (type === 'mount') {
+                    session.cleanups.push(result)
+                }
                 continue
             }
             if (result instanceof Promise) {
@@ -172,11 +175,14 @@ async function invokeHook(
     session: SessionRuntime<any>,
     hook: HookFn,
     fatal = false,
+    allowCleanup = true,
 ): Promise<void> {
     try {
         const result = hook(session)
         if (typeof result === 'function') {
-            session.cleanups.push(result)
+            if (allowCleanup) {
+                session.cleanups.push(result)
+            }
         } else if (result instanceof Promise) {
             await result
         }

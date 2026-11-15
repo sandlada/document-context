@@ -169,7 +169,7 @@ describe('mount', () => {
         expect(events).not.toContain('suspended')
     })
 
-    it('[API #15] Infinity 未搭配 pinned 拋 INVALID_OPTIONS', () => {
+    it('[API #15][ERR #12] Infinity 未搭配 pinned 拋 INVALID_OPTIONS', () => {
         const { app, adapter } = createTestApplication()
         const host = adapter.createHost()
 
@@ -232,7 +232,7 @@ describe('mount', () => {
         expect(events).toEqual([])
     })
 
-    it('[API #17] 跨宿主同 keyed token 拋 KEYED_CONFLICT', async () => {
+    it('[API #17][ERR #4] 跨宿主同 keyed token 拋 KEYED_CONFLICT', async () => {
         const { app, adapter } = createTestApplication()
         const first = app.mount(createContext({ count: 0 }), { token: 'app:shared' })(
             adapter.createHost(),
@@ -375,5 +375,22 @@ describe('mount', () => {
         await session.ready
         expect(calls).toBe(1)
         expect(await app.inject(counterToken)(session)).toBe(1)
+    })
+
+    it('[LC #13] onConflict: reset 會對繼承的舊狀態執行深拷貝', async () => {
+        const { app, adapter } = createTestApplication()
+        const host = adapter.createHost()
+        const first = app.mount(createContext({ nested: { count: 1 } }))(host)
+        await first.ready
+        const snapshotBeforeReset = app.read((state: { nested: { count: number } }) => state)(first)
+
+        const second = app.mount(createContext({ nested: { count: 0 } }), {
+            onConflict: 'reset',
+        })(host)
+        await second.ready
+
+        const nextState = app.read((state: { nested: { count: number } }) => state)(second)
+        expect(nextState).toEqual({ nested: { count: 1 } })
+        expect(nextState.nested).not.toBe(snapshotBeforeReset.nested)
     })
 })

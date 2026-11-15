@@ -128,7 +128,7 @@ describe('injection lifecycle', () => {
         expect(calls).toEqual(['first', 'second'])
     })
 
-    it('[SCOPE #9] 重複 singleton 的 errors$ 收到 SINGLETON_CONFLICT', async () => {
+    it('[SCOPE #9][ERR #5] 重複 singleton 的 errors$ 收到 SINGLETON_CONFLICT', async () => {
         const { app, adapter } = createTestApplication()
         const blueprint = pipe(
             createContext({}),

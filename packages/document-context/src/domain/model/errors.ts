@@ -15,7 +15,6 @@ export type ErrorCode =
     | 'CIRCULAR_DEPENDENCY'
     | 'DISPOSED_SESSION'
     | 'HOOK_ERROR'
-    | 'MOUNT_ABORTED'
     | 'INVALID_OPTIONS'
     | 'PENDING_LIMIT_EXCEEDED'
     | 'FOREIGN_SESSION'
@@ -73,6 +72,6 @@ export function toDocumentContextError(
     if (isDocumentContextError(value)) {
         return value
     }
-    const cause = value instanceof Error ? value : new Error(message)
-    return new DocumentContextError(code, cause.message, { details: { cause } })
+    const errorMessage = value instanceof Error ? value.message : message
+    return new DocumentContextError(code, errorMessage, { details: { cause: value } })
 }

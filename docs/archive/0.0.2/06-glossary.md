@@ -1,12 +1,12 @@
 # 06 — 術語
 
-本表只服務 `docs/next-version/`。
+本表只服務 `docs/archive/0.0.2/`。
 
 | 術語 | 定義 |
 | :--- | :--- |
 | **Blueprint** | Phase 1 的不可變描述。包含種子狀態、依賴註冊與鉤子。 |
-| **Application** | `createApplication(ports)` 的產物。Phase 2 動詞與 session 索引綁在同一實例上。 |
-| **createApplication** | 組合根：注入 `host`（與可選 `ssr`）ports，回傳 `Application`。 |
+| **Application** | `createApplication` 的產物。Phase 2 動詞與 session 索引綁在同一實例上。 |
+| **createApplication** | 組合根：根入口預先裝配 DOM adapter 並接受選填選項；`./application` 則顯式注入 `host`（與可選 `ssr`）ports，回傳 `Application`。 |
 | **Session** | `mount` 同步交還的句柄。狀態、依賴快取與 `ready` 都掛在它上面。 |
 | **ready** | 初始化完成的 Promise。fulfill 不表示此後狀態不再變。 |
 | **starting** | 已有 Session，種子、`update` 重放與 eager 尚未結束。 |
@@ -16,7 +16,7 @@
 | **Host** | 會話綁定的節點外觀。恢復後仍是同一個 `host` 物件。 |
 | **掛載對象** | `mount(...)(target)` 的最後一段：瀏覽器為已連線 `Element`；SSR 為 `serverHost`。 |
 | **serverHost** | 非 DOM 占位宿主；每請求一個；不支援元素晚綁定。 |
-| **LateTarget** | `inject` 的目標：`Element`（瀏覽器）或 `Session`。與掛載對象不同。`HostPort` 是內部概念，不出現在公共面。 |
+| **LateTarget** | `inject` 的目標：`Element`（瀏覽器）或 `Session`。與掛載對象不同。`Host` 是內部領域介面，不出現在公共參數要求中。 |
 | **Scope** | 從目標沿父節點與 shadow host 向上的那條鏈。 |
 | **Token** | 依賴或 keyed 身分的名字。公開 token 由 `defineToken<T>(visibility?)(name)` 定義；runtime 為字串，跨 script 散落可用。 |
 | **Scatter-usable** | 各 script 獨立 `defineToken` 同名即等價，無全域 token 物件 registry。 |

@@ -7,7 +7,7 @@ Function-first IoC and reactive state anchored to **physical DOM hosts**: a **tw
 
 > **Status — `0.0.2-20261105.a`**
 >
-> The design corpus in [`docs/archive/0.0.2`](../../docs/archive/0.0.2/README.md) is the single source of truth, and the implementation follows it: `domain` → `application` → `infrastructure`, a single composition root, three vitest projects (unit / integration / e2e) and 182 tests. The legacy implementation has been retired and removed in the N3 cutover.
+> The design corpus in [`docs/archive/0.0.2`](../../docs/archive/0.0.2/README.md) is the single source of truth, and the implementation follows it: `domain` → `application` → `infrastructure`, a single composition root, three vitest projects (unit / integration / e2e) with 45 test files / 330 tests plus 6 Playwright browser spec files (20 tests). The legacy implementation has been retired and removed in the N3 cutover.
 
 ---
 
@@ -86,7 +86,7 @@ subscribe$((state) => {
 | Observe state | `subscribe$(listener)(session)` |
 | Track the nearest session | `sessionAt(element)` / `session$(element)` |
 | Dispose | `dispose(session)` / `await session[Symbol.asyncDispose]()` |
-| Composition root | `createApplication(ports)` |
+| Composition root | `createApplication(options?)` (root) / `createApplication(ports)` (`./application`) |
 
 Normative details: [`docs/archive/0.0.2/01-api.md`](../../docs/archive/0.0.2/01-api.md).
 
@@ -104,11 +104,11 @@ The export map is fixed; there is **no** `./infrastructure/storage` in this gene
 
 | Import | Use |
 | :--- | :--- |
-| `@sandlada/document-context` | Default wired API (composition root) |
-| `@sandlada/document-context/application` | `createApplication` + verbs with custom ports |
+| `@sandlada/document-context` | Default wired API + pre-wired `createApplication(options?)` & default accessors |
+| `@sandlada/document-context/application` | Pure-port `createApplication(ports)` + Application types |
 | `@sandlada/document-context/domain` | Ports, models, tokens |
-| `@sandlada/document-context/infrastructure/dom` | DOM adapters |
-| `@sandlada/document-context/infrastructure/ssr` | SSR helpers |
+| `@sandlada/document-context/infrastructure/dom` | DOM adapters (`createDomHostAdapter`) |
+| `@sandlada/document-context/infrastructure/ssr` | SSR helpers (`createSsrApplication`) |
 
 See [`docs/archive/0.0.2/11-composition.md`](../../docs/archive/0.0.2/11-composition.md) §11.4.
 

@@ -96,7 +96,8 @@ keyed 身分寫在宿主上（瀏覽器預設是 `data-context-key`）。令牌�
 | keyed 暫存表 | 暫停中的 keyed 會話，TTL 內可恢復 |
 | singleton 槽 | 每個 Application 一份；先註冊者勝 |
 | pending 注入表 | 尚未解析的元素目標請求 |
-| 作用域傳輸狀態 | 晚綁定路徑的索引與失效記錄 |
+
+> **註記（裁定 `D-5`）：作用域傳輸狀態屬於 Document 層級。** 跨 bundle / 同頁共享文件的 provider 索引由瀏覽器 DOM / Document 上的 `Symbol.for` 協議與 `ScopeTransportPort` 承載，不作為單一 Application 的私有狀態。
 
 ### 上限
 

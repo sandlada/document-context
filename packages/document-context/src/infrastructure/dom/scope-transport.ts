@@ -33,7 +33,7 @@ export interface DomScopeTransport extends ScopeTransportPort {
  * The index belongs to the **document**, not to the module: two applications built on two adapters
  * of the same document see each other's providers, and the index disappears with the document.
  */
-const registryKey = Symbol('document-context.providers')
+const registryKey = Symbol.for('@sandlada/document-context/providers@1')
 
 /**
  * The provider index of a document.

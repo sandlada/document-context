@@ -31,8 +31,8 @@ Phase 1 的結果由輸入決定，可以在不執行工廠的情況下從藍圖
 | 追蹤最近會話 | `session$(element)` | `Observable<Session \| null>` |
 | 銷毀 | `dispose(session)` | `void` |
 | 非同步銷毀 | `await session[Symbol.asyncDispose]()` | `Promise<void>` |
-| 宿主轉發 | `attach(config)(session)` | `{ detach(): void }` |
-| 組合根 | `createApplication(ports)` | `Application`（Phase 2 綁定；見 [11-composition.md](./11-composition.md)） |
+| 連線觀察 | `attach(config)(session)` | `{ detach(): void }`（觀察宿主 connect / disconnect / adopt） |
+| 組合根 | `createApplication(options?)`（根入口預接線 DOM）／`createApplication(ports)`（`./application`） | `Application`；根入口另提供 `getDefaultApplication` / `setDefaultApplication`（見 [11-composition.md](./11-composition.md)） |
 
 `definePrivateToken` 已退役。可見性是 `defineToken` 的第一段參數，名字在最後一段。省略可見性時為 `'public'`。
 
@@ -61,9 +61,9 @@ interface Session<S> {
 }
 ```
 
-`host` 在暫停與恢復之後仍然是同一個物件，裡面指向當前節點。`native()` 在暫停期間若節點已被回收，拋 `HOST_INVALID`。
+`host` 在暫停與恢復之後仍然是同一個物件，裡面指向當前節點。`native()` 總是直接解參考回傳底層節點引用，不會在暫停期間拋出 `HOST_INVALID`（見裁定 E-3 與 [12-errors.md](./12-errors.md)）。
 
-`state$` 是熱的：訂閱立刻收到當前快照。`read` 就是讀這份快照，在 `starting`、`active`、`suspended` 都可用；`disposed` 回傳最後一筆。
+`state$` 是熱的：訂閱立刻收到當前快照。`read` 就是讀這份快照，在 `starting`、`active`、`suspended` 都可用；`disposed` 回傳最後一筆。`copyState` 與 `isPlainObject` 屬於 `./domain` 輔助工具，不在根入口匯出。
 
 ## 1.3 掛載選項
 
@@ -146,7 +146,7 @@ const theme = await inject<'dark' | 'light'>('app:theme')(element)
 
 `use(token)` 只能取 `uses` 裡列出、且已經建立完成的依賴。**解析規則與 `inject` 相同**：nearest-wins，作用域鏈包含本會話自己的藍圖。工廠不必再 `await inject` 去拿它們。
 
-注入目標是 `Element`（瀏覽器）、`Session`，或 `HostPort`（同一 Application 內部的宿主表徵）。公共面不要求呼叫者自備 `HostPort`——它是內部概念。
+注入目標是 `Element`（瀏覽器）、`Session`，或 `Host`（同一 Application 內部的宿主表徵）。公共面不要求呼叫者自備 `Host`——它是領域層的內部介面，實作細節留給 `HostAdapter`；根入口 `.` 預先綁定 DOM 宿主（含 pre-wired `createApplication`），進階多實例測試與自訂介面才使用 `@sandlada/document-context/application`。
 
 動態依賴仍然用 `inject`：token 要到執行時才知道，或依賴在祖先會話上、藍圖寫不出來。動態路徑的規則見 [04-promise-lazy.md](./04-promise-lazy.md)。
 

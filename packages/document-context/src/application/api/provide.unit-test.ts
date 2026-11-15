@@ -101,7 +101,7 @@ describe('provide', () => {
         await expect(app.inject(profileToken)(session)).resolves.toEqual({ name: 'sync' })
     })
 
-    it('[SCOPE #7] uses 解析不到時 ready 以 UNKNOWN_SERVICE 拒絕', async () => {
+    it('[SCOPE #7][ERR #6] uses 解析不到時 ready 以 UNKNOWN_SERVICE 拒絕', async () => {
         const missing = defineToken<{ get(): string }>('public')('app:missing-http')
         const blueprint = pipe(
             createContext({}),
@@ -246,7 +246,7 @@ describe('provide', () => {
         await expect(pending).resolves.toBe('a')
     })
 
-    it('[SCOPE #8] 工廠同步 inject 自己以 CIRCULAR_DEPENDENCY 拒絕', async () => {
+    it('[SCOPE #8][ERR #7] 工廠同步 inject 自己以 CIRCULAR_DEPENDENCY 拒絕', async () => {
         const self = defineToken<string>('public')('app:self')
         const { app, adapter } = createTestApplication()
         const blueprint = pipe(

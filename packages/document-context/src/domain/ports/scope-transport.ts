@@ -57,7 +57,7 @@ export interface ContextRequestDetail {
 }
 
 /** Groups multi callbacks that come from the same host during one `context-request`. */
-export const contextRequestSource = Symbol('document-context.request-source')
+export const contextRequestSource = Symbol.for('@sandlada/document-context/request-source@1')
 
 /** The kinds of Context Protocol announcements a transport can broadcast. */
 export type ContextAnnouncement = 'mount' | 'dispose'

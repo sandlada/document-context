@@ -3,7 +3,7 @@
 本章回答兩個問題：**我從哪一代 API 遷過來？** 與 **具體要改哪些行？**
 
 - **舊 API 名稱**以 `packages/document-context-deprecated/src/` 的實際原始碼（`0.1.0-alpha.0`）與 `packages/site/src/content/docs/0.0.1-20261008.a/` 的 v0.0.1 快照為準。本章不憑記憶寫舊名字。
-- **新 API 語意**以 `docs/next-version/` 的其餘章節為準。本章**不重述**語意，只給對照、路徑與驗證方式。
+- **新 API 語意**以 `docs/archive/0.0.2/` 的其餘章節為準。本章**不重述**語意，只給對照、路徑與驗證方式。
 
 > 這一代是**從零重寫**。沒有相容層、沒有 deprecated 包、沒有 runtime feature flag。舊 API 要麼有直接的替代路徑，要麼由呼叫者自己承接。
 
@@ -95,7 +95,7 @@ flowchart LR
 | `INVALID_STORAGE_DATA` | **移除** | 沒有持久化，也沒有還原階段的資料校驗 |
 | `RESOLUTION_TIMEOUT` | **移除** | `timeoutMs` 選項不存在了 |
 | — | `INVALID_OPTIONS` | **新增**。例如 `suspensionTtlMs: Infinity` 未搭配 `retention: 'pinned'` |
-| — | `MOUNT_ABORTED` | **新增**。`MountOptions.signal` 在 `starting` 期間 abort，`ready` 以 `signal.reason` 拒絕 |
+| — | `MOUNT_ABORTED` | **已廢止（裁定 `E-1`）**。曾規劃用於 `MountOptions.signal` 在 `starting` 期間 abort；實作改為直接以原生 `signal.reason` 拒絕 `ready` |
 | — | `PENDING_LIMIT_EXCEEDED` | **新增**。同一 Application 的 pending 注入數量超過上限 |
 
 > 識別碼、觸發條件與出現位置以 [12-errors](./12-errors.md) 為單一事實來源。本表只給遷移對照。

@@ -14,8 +14,8 @@ import type { ApplicationRuntime, InjectDirection, PendingRequest } from '../con
 import type { SessionRuntime } from '../session'
 import { assertOwnedSession } from '../application/isolation'
 import { createPendingRequest, retryPendingRequest } from '../pending'
-import { resolveMultiGroups, settleInjectGroups } from '../multi-resolve'
-import { dispatchMultiRequest, findInFlightMultiGroups, joinsInFlight, locateMulti } from '../resolver'
+import { resolveCapturedMultiGroups } from '../multi-resolve'
+import { collectInterleavedMultiGroups } from '../resolver'
 import { completeOnUnsubscribe } from './complete-on-unsubscribe'
 
 /** Options of a multi-value injection. */
@@ -81,35 +81,11 @@ export function beginInjectAll<TTarget = unknown>(
         host = resolved
     }
 
-    const location = locateMulti(runtime, host, token, origin)
-    if (location.kind === 'local') {
+    const groups = collectInterleavedMultiGroups(runtime, host, token, origin, true)
+    if (groups.length > 0) {
         return {
-            promise: resolveMultiGroups(runtime, location.groups, direction),
+            promise: resolveCapturedMultiGroups(runtime, groups, direction),
             cancel: () => undefined,
-        }
-    }
-    const inFlight = findInFlightMultiGroups(runtime, host, token)
-        .map((group) => ({
-            session: group.session,
-            registrations: group.registrations.filter((registration) =>
-                joinsInFlight(group.session, registration),
-            ),
-        }))
-        .filter((group) => group.registrations.length > 0)
-    if (inFlight.length > 0) {
-        return {
-            promise: resolveMultiGroups(runtime, inFlight, direction),
-            cancel: () => undefined,
-        }
-    }
-    if (location.kind === 'foreign' || !runtime.ports.host.scope.authoritative) {
-        // The providers may live in another application or another bundle: ask the event bus.
-        const groups = dispatchMultiRequest(runtime, host, token)
-        if (groups.length > 0) {
-            return {
-                promise: settleInjectGroups(groups, direction),
-                cancel: () => undefined,
-            }
         }
     }
     if (origin !== null && !wait) {

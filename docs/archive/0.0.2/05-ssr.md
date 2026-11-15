@@ -41,10 +41,14 @@ sequenceDiagram
 - 讀寫儲存、產生或解析 payload
 
 ```ts
-const session = mount(blueprint)(serverHost)
+import { createSsrApplication } from '@sandlada/document-context/infrastructure/ssr'
+
+const app = createSsrApplication()
+const session = app.mount(blueprint)({ kind: 'server' })
 await session.ready
-const state = read((value) => value)(session)
-dispose(session)
+const state = app.read((value) => value)(session)
+app.dispose(session)
+app.release()
 ```
 
 `state` 交給呼叫者的模板。字串格式、HTML 跳脫、放進哪個 `<script>`，都不是本庫的事。

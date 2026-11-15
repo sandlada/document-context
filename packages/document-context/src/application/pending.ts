@@ -12,13 +12,13 @@ import type { Host } from '../domain/model/session'
 import type { TokenLike } from '../domain/model/token'
 import type { ApplicationRuntime, InjectDirection, PendingRequest } from './context'
 import type { SessionRuntime } from './session'
-import { resolveMultiGroups, settleInjectGroups } from './multi-resolve'
+import { resolveCapturedMultiGroups } from './multi-resolve'
 import {
     chainFrom,
-    dispatchMultiRequest,
+    collectInterleavedMultiGroups,
     dispatchRequest,
-    locateMulti,
     locateSingle,
+    probeForeignBeforeLocal,
     resolveProviderValue,
     type MultiGroup,
 } from './resolver'
@@ -360,44 +360,78 @@ export function retryPendingRequest(runtime: ApplicationRuntime, request: Pendin
     }
     const attempt = getAttemptState(request)
     if (request.multi) {
-        const location = locateMulti(runtime, request.host, request.token, request.origin)
-        if (location.kind === 'local') {
-            if (
-                attempt.target?.kind === 'local-multi' &&
-                sameMultiGroups(attempt.target.groups, location.groups)
-            ) {
+        const groups = collectInterleavedMultiGroups(
+            runtime,
+            request.host,
+            request.token,
+            request.origin,
+            false,
+        )
+        if (groups.length > 0) {
+            const localOnly = groups.every(
+                (group): group is Extract<typeof group, { readonly kind: 'local' }> =>
+                    group.kind === 'local',
+            )
+            if (localOnly) {
+                const localGroups: MultiGroup[] = groups.map((group) => ({
+                    session: group.session,
+                    registrations: group.registrations,
+                }))
+                if (
+                    attempt.target?.kind === 'local-multi' &&
+                    sameMultiGroups(attempt.target.groups, localGroups)
+                ) {
+                    return
+                }
+                runAttempt(
+                    request,
+                    attempt,
+                    { kind: 'local-multi', groups: localGroups },
+                    resolveCapturedMultiGroups(runtime, groups, request.direction),
+                    (values) => values,
+                )
+                return
+            }
+            if (attempt.target?.kind === 'foreign') {
                 return
             }
             runAttempt(
                 request,
                 attempt,
-                { kind: 'local-multi', groups: location.groups },
-                resolveMultiGroups(runtime, location.groups, request.direction),
+                { kind: 'foreign' },
+                resolveCapturedMultiGroups(runtime, groups, request.direction),
                 (values) => values,
             )
             return
-        }
-        if (location.kind === 'foreign' || !runtime.ports.host.scope.authoritative) {
-            if (attempt.target?.kind === 'foreign') {
-                return
-            }
-            const groups = dispatchMultiRequest(runtime, request.host, request.token)
-            if (groups.length > 0) {
-                runAttempt(
-                    request,
-                    attempt,
-                    { kind: 'foreign' },
-                    settleInjectGroups(groups, request.direction),
-                    (settled) => settled,
-                )
-                return
-            }
         }
         resetAttempt(attempt)
         return
     }
     const location = locateSingle(runtime, request.host, request.token, request.origin)
     if (location.kind === 'local') {
+        if (
+            !runtime.ports.host.scope.authoritative &&
+            location.matchedSession.adapterHost !== request.host
+        ) {
+            const probe = probeForeignBeforeLocal(
+                runtime,
+                request.host,
+                location.matchedSession,
+                request.token,
+            )
+            if (probe.answered) {
+                if (attempt.target?.kind !== 'foreign') {
+                    runAttempt(
+                        request,
+                        attempt,
+                        { kind: 'foreign' },
+                        Promise.resolve(probe.value),
+                        (value) => [value],
+                    )
+                }
+                return
+            }
+        }
         if (
             attempt.target?.kind === 'local-single' &&
             attempt.target.session === location.session &&

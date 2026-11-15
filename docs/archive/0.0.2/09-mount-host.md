@@ -57,11 +57,14 @@ class AppRoot extends HTMLElement {
 - **占位宿主的能力面最小**：沒有父鏈、沒有事件、沒有 `native()`、沒有 `on()`。需要這些能力的程式碼在伺服器上不成立——那是瀏覽器端的職責。
 
 ```ts
-const serverHost: ServerHost = { kind: 'server' }
-const session = mount(blueprint)(serverHost)
+import { createSsrApplication } from '@sandlada/document-context/infrastructure/ssr'
+
+const app = createSsrApplication()
+const session = app.mount(blueprint)({ kind: 'server' })
 await session.ready
-const state = read((s) => s)(session)
-dispose(session)
+const state = app.read((s) => s)(session)
+app.dispose(session)
+app.release()
 ```
 
 ## 9.4 一個宿主、一份會話
@@ -117,9 +120,9 @@ flowchart TB
 
 Open / closed shadow 不影響本庫的鏈 walk 規則；只影響外部 JS 能否直接 `querySelector` 進 shadow。
 
-## 9.8 `attach`：連線事實的第二來源
+## 9.8 `attach`：觀察連線事實的外部 hooks
 
-預設由文件觀察宿主連線。Canvas、原生嵌入層、或測試替身若沒有正常 `isConnected` 語意，在 **已有 Session** 之後用 `attach` 轉發 connect / disconnect / adopt：
+預設由文件觀察宿主連線。若要在 **已有 Session** 之後觀察其連線狀態（connect / disconnect / adopt），可使用 `attach` 訂閱生命週期轉移的只讀通知（見 `[RX #7]`）：
 
 ```ts
 const session = mount(blueprint)(host)
@@ -129,18 +132,18 @@ const hooks = attach({
     onAdopt: (owner) => {},
 })(session)
 
-// 停止轉發
+// 停止觀察（Session dispose 時亦會自動清理）
 hooks.detach()
 ```
 
-`attach` **不**代替 `mount` 的 `target`；它只補連線信號。觀察與 `attach` 描述同一事實，後到者不重複觸發暫停/恢復。見 [03-dom.md](./03-dom.md) §3.4。
+`attach` **不**代替 `mount` 的 `target`，也不向宿主回報或主動驅動暫停/恢復；它僅作為觀察者接收核心生命週期轉移。見 [03-dom.md](./03-dom.md) §3.4。
 
 ## 9.9 掛載對象 vs 注入對象
 
 | | 掛載 `mount(...)(target)` | 注入 `inject(...)(target)` |
 | :--- | :--- | :--- |
 | 目的 | 建立 **Session**（state + 該宿主上的 provide） | 解析 **依賴 token** |
-| 瀏覽器 `target` | 單一 **Element** 宿主 | `Element`、**Session**，或 `HostPort` |
+| 瀏覽器 `target` | 單一 **Element** 宿主 | `Element`、**Session**，或 `Host` |
 | 典型用法 | 一次 per 宿主 | 可多次、多 token |
 | 晚綁定 | 不適用 | 元素目標可早於提供者 `mount` |
 

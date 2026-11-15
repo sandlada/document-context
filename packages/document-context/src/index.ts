@@ -9,17 +9,21 @@
  * ```ts
  * import { createContext, defineToken, mount, pipe, provide, subscribe$, update } from '@sandlada/document-context'
  *
+ * interface CounterState {
+ *     count: number
+ * }
+ *
  * const countToken = defineToken<{ inc(): void }>('public')('app:count')
  * const blueprint = pipe(
- *     createContext({ count: 0 }),
+ *     createContext<CounterState>({ count: 0 }),
  *     provide(countToken, ({ session }) => ({
- *         inc: () => update((state) => ({ ...state, count: state.count + 1 }))(session),
+ *         inc: () => update<CounterState>((state) => ({ ...state, count: state.count + 1 }))(session),
  *     })),
  * )
  *
  * const session = mount(blueprint)(document.getElementById('app')!)
  * await session.ready
- * subscribe$((state) => { console.log(state.count) })(session)
+ * subscribe$<CounterState>((state) => { console.log(state.count) })(session)
  * ```
  */
 
@@ -27,8 +31,10 @@ import type { Observable, Subscription } from 'rxjs'
 import type { Blueprint } from './domain/model/blueprint'
 import type { LateTarget, Session } from './domain/model/session'
 import type { RegisteredService, TokenLike } from './domain/model/token'
+import type { SchedulerPort, SsrPort } from './domain'
 import type { Application, AttachConfig, AttachHandle } from './application/application'
-import { createApplication } from './application/application'
+import { createApplication as createApplicationWithPorts } from './application/application'
+import type { ApplicationLimits } from './application/context'
 import type { MountOptions } from './application/api/mount'
 import type { InjectOptions } from './application/api/inject'
 import type { InjectAllOptions } from './application/api/inject-all'
@@ -38,7 +44,7 @@ import { createDomHostAdapter, type DomHost, type DomHostAdapter } from './infra
 // Phase 1 — pure blueprint operators. They are not bound to any application.
 // ---------------------------------------------------------------------------
 
-export { copyState, createContext, isPlainObject, pipe } from './domain/model/blueprint'
+export { createContext, pipe } from './domain/model/blueprint'
 export type {
     Blueprint,
     BlueprintOperator,
@@ -98,6 +104,27 @@ export type {
     TokensPort,
 } from './domain'
 
+export type { Application, AttachConfig, AttachHandle } from './application/application'
+export type { ApplicationLimits } from './application/context'
+export type { MountOptions } from './application/api/mount'
+export type { InjectOptions } from './application/api/inject'
+export type { InjectAllOptions } from './application/api/inject-all'
+export type { DomHost, DomHostAdapter } from './infrastructure/dom/host-adapter'
+
+/** Options for creating a pre-wired DOM application via the root entry {@link createApplication}. */
+export interface DomApplicationOptions {
+    /** Overrides the ambient `document` used by the default DOM host adapter. */
+    readonly document?: Document
+    /** Custom scheduler port passed to the default DOM host adapter. */
+    readonly scheduler?: SchedulerPort
+    /** Custom pre-built host adapter; when omitted, an owned DOM host adapter is created. */
+    readonly host?: DomHostAdapter
+    /** Optional SSR support for placeholder hosts. */
+    readonly ssr?: SsrPort
+    /** Overrides for application-level limits. */
+    readonly limits?: Partial<ApplicationLimits>
+}
+
 // ---------------------------------------------------------------------------
 // Phase 2 — verbs bound to the default application.
 // ---------------------------------------------------------------------------
@@ -105,6 +132,64 @@ export type {
 let defaultApplication: Application<DomHost, Element> | null = null
 /** The DOM adapter created for the lazy default application, when this module owns it. */
 let ownedAdapter: DomHostAdapter | null = null
+
+function createWiredDomApplication(options?: DomApplicationOptions): {
+    application: Application<DomHost, Element>
+    ownedAdapter: DomHostAdapter | null
+} {
+    const ownAdapter =
+        options?.host === undefined
+            ? createDomHostAdapter({
+                  ...(options?.document !== undefined ? { document: options.document } : {}),
+                  ...(options?.scheduler !== undefined ? { scheduler: options.scheduler } : {}),
+              })
+            : null
+    const host = options?.host ?? ownAdapter!
+    const application = createApplicationWithPorts<DomHost, Element>({
+        host,
+        ...(options?.ssr !== undefined ? { ssr: options.ssr } : {}),
+        ...(options?.limits !== undefined ? { limits: options.limits } : {}),
+    })
+    return { application, ownedAdapter: ownAdapter }
+}
+
+/**
+ * Create an isolated, pre-wired DOM application.
+ *
+ * When no custom `host` adapter is passed, this creates and owns a DOM host adapter and releases it
+ * alongside the application when `app.release()` is called.
+ *
+ * @example
+ * ```ts
+ * import { createApplication, createContext } from '@sandlada/document-context'
+ *
+ * const app = createApplication()
+ * const session = app.mount(createContext({ count: 0 }))(document.getElementById('app')!)
+ * await session.ready
+ *
+ * console.log(app.read((state: { count: number }) => state.count)(session)) // 0
+ * app.release()
+ * ```
+ *
+ * @param options - Optional DOM document, scheduler, custom host adapter, SSR port, or limits.
+ * @returns The isolated application.
+ */
+export function createApplication(options?: DomApplicationOptions): Application<DomHost, Element> {
+    const { application, ownedAdapter: ownAdapter } = createWiredDomApplication(options)
+    if (ownAdapter === null) {
+        return application
+    }
+    const baseRelease = application.release.bind(application)
+    return Object.assign(application, {
+        release(): void {
+            try {
+                baseRelease()
+            } finally {
+                ownAdapter.release()
+            }
+        },
+    })
+}
 
 /**
  * The default application.
@@ -123,8 +208,9 @@ let ownedAdapter: DomHostAdapter | null = null
  */
 export function getDefaultApplication(): Application<DomHost, Element> {
     if (defaultApplication === null) {
-        ownedAdapter = createDomHostAdapter()
-        defaultApplication = createApplication<DomHost, Element>({ host: ownedAdapter })
+        const wired = createWiredDomApplication()
+        ownedAdapter = wired.ownedAdapter
+        defaultApplication = wired.application
     }
     return defaultApplication
 }
@@ -134,10 +220,10 @@ export function getDefaultApplication(): Application<DomHost, Element> {
  *
  * @example
  * ```ts
- * import { setDefaultApplication, getDefaultApplication, createApplication, createDomHostAdapter } from '@sandlada/document-context'
+ * import { setDefaultApplication, getDefaultApplication, createApplication } from '@sandlada/document-context'
  *
- * // Reset or customize the composition root
- * setDefaultApplication(createApplication({ host: createDomHostAdapter() }))
+ * // Reset or customize the default application
+ * setDefaultApplication(createApplication())
  * const app = getDefaultApplication()
  * ```
  *

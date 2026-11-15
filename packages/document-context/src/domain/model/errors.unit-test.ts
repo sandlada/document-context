@@ -3,6 +3,7 @@ import {
     DocumentContextError,
     isDocumentContextError,
     toDocumentContextError,
+    type ErrorCode,
 } from './errors'
 
 describe('errors', () => {
@@ -11,6 +12,12 @@ describe('errors', () => {
         expect(error.code).toBe('UNKNOWN_SERVICE')
         expect(error.message).toBe('missing')
         expect(error.name).toBe('DocumentContextError')
+    })
+
+    it('[ERR #10] E-1 裁決已廢止 MOUNT_ABORTED 錯誤碼', () => {
+        // @ts-expect-error MOUNT_ABORTED has been retired per E-1
+        const retired: ErrorCode = 'MOUNT_ABORTED'
+        expect(retired).toBe('MOUNT_ABORTED')
     })
 
     it('[ERR #1] isDocumentContextError 只認本庫的錯誤型別', () => {
@@ -24,10 +31,19 @@ describe('errors', () => {
         expect(toDocumentContextError(original, 'UNKNOWN_SERVICE', 'fallback')).toBe(original)
     })
 
-    it('[ERR #1] toDocumentContextError 包裝未知值並保留 cause', () => {
+    it('[ERR #1] toDocumentContextError 包裝未知值並保留原始 cause', () => {
         const wrapped = toDocumentContextError(new Error('boom'), 'HOOK_ERROR', 'fallback')
         expect(wrapped.code).toBe('HOOK_ERROR')
         expect(wrapped.message).toBe('boom')
         expect(wrapped.details?.['cause']).toBeInstanceOf(Error)
+
+        const rawObject = { code: 503 }
+        const wrappedObject = toDocumentContextError(rawObject, 'HOOK_ERROR', 'fallback')
+        expect(wrappedObject.message).toBe('fallback')
+        expect(wrappedObject.details?.['cause']).toBe(rawObject)
+
+        const wrappedString = toDocumentContextError('string-error', 'HOOK_ERROR', 'fallback')
+        expect(wrappedString.message).toBe('fallback')
+        expect(wrappedString.details?.['cause']).toBe('string-error')
     })
 })

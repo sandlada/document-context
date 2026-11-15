@@ -344,7 +344,7 @@ describe('Doc Comment Code Examples (Scenario-driven & Executable)', () => {
             sub.unsubscribe()
         })
 
-        it('attach - Forwarding external host connectivity facts', async () => {
+        it('attach - Observing host connectivity lifecycle facts', async () => {
             const events: string[] = []
             const blueprint = createContext({ status: 'live' })
             const host = createHost('div')

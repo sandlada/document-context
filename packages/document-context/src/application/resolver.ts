@@ -12,7 +12,12 @@ import type { ContextRequestDetail } from '../domain/ports/scope-transport'
 import { contextRequestSource } from '../domain/ports/scope-transport'
 import type { Host } from '../domain/model/session'
 import type { TokenLike } from '../domain/model/token'
-import type { ApplicationRuntime } from './context'
+import type {
+    ApplicationRuntime,
+    MultiCaptureGroup,
+    MultiCaptureState,
+    SingleProbeState,
+} from './context'
 import type { SessionRuntime } from './session'
 import { cacheFor, cacheKey, isWinningSingleton } from './scopes/lifecycle'
 
@@ -29,6 +34,7 @@ export type SingleLocation =
     | {
           readonly kind: 'local'
           readonly session: SessionRuntime<any>
+          readonly matchedSession: SessionRuntime<any>
           readonly registration: ProviderRegistration
       }
     | { readonly kind: 'foreign' }
@@ -114,7 +120,12 @@ export function locateSingle(
                 owned !== undefined &&
                 (owned.session.status === 'active' || owned.session === origin)
             ) {
-                return { kind: 'local', session: owned.session, registration: owned.registration }
+                return {
+                    kind: 'local',
+                    session: owned.session,
+                    matchedSession: origin,
+                    registration: owned.registration,
+                }
             }
         }
     }
@@ -147,7 +158,12 @@ export function locateSingle(
         if (owned.session.status !== 'active' && owned.session !== origin) {
             continue
         }
-        return { kind: 'local', session: owned.session, registration: owned.registration }
+        return {
+            kind: 'local',
+            session: owned.session,
+            matchedSession: session,
+            registration: owned.registration,
+        }
     }
     return { kind: 'none' }
 }
@@ -398,6 +414,223 @@ export function dispatchMultiRequest(
     return groups
 }
 
+/**
+ * Collect multi-value local and foreign provider groups in bottom-to-top DOM bubbling order.
+ *
+ * Authoritative scopes and private symbol tokens stay strictly local without dispatching DOM events.
+ *
+ * @param runtime - The application runtime.
+ * @param from - The host the request originates from.
+ * @param token - The token to collect.
+ * @param origin - The session that started the resolution, if any.
+ * @param allowInFlight - Whether `starting` ancestors with joinable in-flight factories qualify.
+ * @returns Captured groups ordered from `from` upward along the scope chain.
+ */
+export function collectInterleavedMultiGroups(
+    runtime: ApplicationRuntime,
+    from: Host,
+    token: TokenLike,
+    origin: SessionRuntime<any> | null,
+    allowInFlight = false,
+): MultiCaptureGroup[] {
+    const localGroups: MultiGroup[] = []
+    for (const host of chainFrom(from)) {
+        const session = runtime.sessions.get(host)
+        if (session === undefined || session.isDisposed) {
+            continue
+        }
+        const isOriginOrActive = session.status === 'active' || session === origin
+        if (!isOriginOrActive && !(allowInFlight && session.status === 'starting')) {
+            continue
+        }
+        const registrations = session.blueprint.providers.filter(
+            (registration) =>
+                registration.token === token &&
+                registration.multi &&
+                isWinningSingleton(runtime, registration) &&
+                (isOriginOrActive ||
+                    (session.resolving.has(registration) && joinsInFlight(session, registration))),
+        )
+        if (registrations.length === 0) {
+            continue
+        }
+        if (!localGroups.some((group) => group.session === session)) {
+            localGroups.push({ session, registrations })
+        }
+    }
+    if (runtime.ports.host.scope.authoritative || typeof token !== 'string') {
+        return localGroups.map(
+            (group): MultiCaptureGroup => ({
+                kind: 'local',
+                session: group.session,
+                registrations: group.registrations,
+            }),
+        )
+    }
+
+    const capture: MultiCaptureState = {
+        groups: [],
+        visitedLocalSessions: new Set(),
+        foreignBySource: new Map(),
+    }
+    const detail: ContextRequestDetail = {
+        context: token,
+        multi: true,
+        callback: (value: unknown) => {
+            const source = (detail as ContextRequestDetail & Record<symbol, unknown>)[
+                contextRequestSource
+            ]
+            if (source !== undefined) {
+                let existing = capture.foreignBySource.get(source)
+                if (existing === undefined) {
+                    existing = { kind: 'foreign', source, values: [value] }
+                    capture.foreignBySource.set(source, existing)
+                    capture.groups.push(existing)
+                } else {
+                    existing.values.push(value)
+                }
+            } else {
+                capture.groups.push({ kind: 'foreign', source: undefined, values: [value] })
+            }
+        },
+    }
+    runtime.activeMultiCaptures.set(detail, capture)
+    const tempDetaches: (() => void)[] = []
+    for (const group of localGroups) {
+        if (group.session.status !== 'starting') {
+            continue
+        }
+        const detach = runtime.ports.host.scope.onRequest(
+            group.session.adapterHost,
+            (incoming) => {
+                if (incoming !== detail) {
+                    return
+                }
+                recordLocalMultiCapture(capture, group.session, group.registrations, incoming)
+            },
+        )
+        tempDetaches.push(detach)
+    }
+    try {
+        runtime.ports.host.scope.request(from, detail)
+    } finally {
+        for (const detach of tempDetaches) {
+            detach()
+        }
+        runtime.activeMultiCaptures.delete(detail)
+    }
+    for (const group of localGroups) {
+        if (!capture.visitedLocalSessions.has(group.session)) {
+            capture.visitedLocalSessions.add(group.session)
+            capture.groups.push({
+                kind: 'local',
+                session: group.session,
+                registrations: group.registrations,
+            })
+        }
+    }
+    return capture.groups
+}
+
+function recordLocalMultiCapture(
+    capture: MultiCaptureState,
+    session: SessionRuntime<any>,
+    registrations: readonly ProviderRegistration[],
+    detail: ContextRequestDetail,
+): void {
+    if (!capture.visitedLocalSessions.has(session)) {
+        capture.visitedLocalSessions.add(session)
+        if (registrations.length > 0) {
+            capture.groups.push({ kind: 'local', session, registrations })
+        }
+    }
+    ;(detail as ContextRequestDetail & Record<symbol, unknown>)[contextRequestSource] = undefined
+}
+
+/**
+ * Probe the DOM scope chain between `from` and `stopAt` to see whether an external Context
+ * Protocol listener intercepts a single-value request before it reaches the local provider.
+ *
+ * @param runtime - The application runtime.
+ * @param from - The host the request originates from.
+ * @param stopAt - The nearest local session along `from`'s scope chain.
+ * @param token - The token to probe.
+ * @returns The first external answer if intercepted before `stopAt`, otherwise `{ answered: false }`.
+ */
+export function probeForeignBeforeLocal(
+    runtime: ApplicationRuntime,
+    from: Host,
+    stopAt: SessionRuntime<any>,
+    token: TokenLike,
+): { readonly answered: true; readonly value: unknown } | { readonly answered: false } {
+    if (
+        runtime.ports.host.scope.authoritative ||
+        typeof token !== 'string' ||
+        stopAt.adapterHost === from
+    ) {
+        return { answered: false }
+    }
+    const values: unknown[] = []
+    const probe: SingleProbeState = { stopAt, reachedLocal: false }
+    const detail: ContextRequestDetail = {
+        context: token,
+        multi: false,
+        callback: (value: unknown) => {
+            if (!probe.reachedLocal) {
+                values.push(value)
+            }
+        },
+    }
+    runtime.activeSingleProbes.set(detail, probe)
+    let detachTemp: (() => void) | undefined
+    if (stopAt.status === 'starting') {
+        detachTemp = runtime.ports.host.scope.onRequest(stopAt.adapterHost, (incoming) => {
+            if (incoming === detail) {
+                probe.reachedLocal = true
+                incoming.resolved = true
+            }
+        })
+    }
+    try {
+        runtime.ports.host.scope.request(from, detail)
+    } finally {
+        detachTemp?.()
+        runtime.activeSingleProbes.delete(detail)
+    }
+    if (values.length > 0) {
+        return { answered: true, value: values[0] }
+    }
+    return { answered: false }
+}
+
+/**
+ * Resolve a single-value local candidate, letting any nearer external DOM listener answer first.
+ *
+ * @param runtime - The application runtime.
+ * @param from - The host the request originates from.
+ * @param session - The session that will produce the local value.
+ * @param matchedSession - The session on `from`'s ancestor chain where the token was declared.
+ * @param registration - The local provider registration.
+ * @param token - The requested token.
+ * @returns The resolved value.
+ */
+export function resolveSingleCandidate(
+    runtime: ApplicationRuntime,
+    from: Host,
+    session: SessionRuntime<any>,
+    matchedSession: SessionRuntime<any>,
+    registration: ProviderRegistration,
+    token: TokenLike,
+): Promise<unknown> {
+    if (matchedSession.adapterHost !== from) {
+        const probe = probeForeignBeforeLocal(runtime, from, matchedSession, token)
+        if (probe.answered) {
+            return Promise.resolve(probe.value)
+        }
+    }
+    return resolveProviderValue(runtime, session, registration)
+}
+
 const factoryMarkers = new WeakMap<ProviderRegistration, string>()
 let factoryMarkerSerial = 0
 
@@ -646,7 +879,13 @@ function nearestStartingProvider(
     runtime: ApplicationRuntime,
     session: SessionRuntime<any>,
     token: TokenLike,
-): { session: SessionRuntime<any>; registration: ProviderRegistration } | undefined {
+):
+    | {
+          session: SessionRuntime<any>
+          matchedSession: SessionRuntime<any>
+          registration: ProviderRegistration
+      }
+    | undefined {
     const scope = runtime.ports.host.scope
     for (const host of chainFrom(session.adapterHost)) {
         const current = runtime.sessions.get(host)
@@ -658,7 +897,11 @@ function nearestStartingProvider(
                     owned !== undefined &&
                     (owned.session.status === 'starting' || owned.session.status === 'active')
                 ) {
-                    return owned
+                    return {
+                        session: owned.session,
+                        matchedSession: current,
+                        registration: owned.registration,
+                    }
                 }
             }
         }
@@ -699,13 +942,27 @@ export async function resolveUsedValue(
     }
     const starting = nearestStartingProvider(runtime, session, token)
     if (starting !== undefined) {
-        return resolveProviderValue(runtime, starting.session, starting.registration)
+        return resolveSingleCandidate(
+            runtime,
+            session.adapterHost,
+            starting.session,
+            starting.matchedSession,
+            starting.registration,
+            token,
+        )
     }
     const location = locateSingle(runtime, session.adapterHost, token, session)
     if (location.kind === 'local') {
-        return resolveProviderValue(runtime, location.session, location.registration)
+        return resolveSingleCandidate(
+            runtime,
+            session.adapterHost,
+            location.session,
+            location.matchedSession,
+            location.registration,
+            token,
+        )
     }
-    if (location.kind === 'foreign') {
+    if (location.kind === 'foreign' || !runtime.ports.host.scope.authoritative) {
         const values = dispatchRequest(runtime, session.adapterHost, token, false)
         if (values.length > 0) {
             return await values[0]
@@ -751,8 +1008,14 @@ function isUsedResolvable(
     token: TokenLike,
 ): boolean {
     const own = lastSingleRegistration(session, token)
-    if (own !== undefined && singletonWinner(runtime, session, own) !== undefined) {
-        return true
+    if (own !== undefined) {
+        const owned = singletonWinner(runtime, session, own)
+        if (
+            owned !== undefined &&
+            (owned.session.status === 'active' || owned.session.status === 'starting')
+        ) {
+            return true
+        }
     }
     const scope = runtime.ports.host.scope
     for (const host of chainFrom(session.adapterHost)) {
@@ -760,18 +1023,27 @@ function isUsedResolvable(
             .declarationsOf(host)
             .find((entry) => entry.token === token && !entry.multi)
         const ancestor = runtime.sessions.get(host)
-        if (ancestor !== undefined) {
+        if (
+            ancestor !== undefined &&
+            (ancestor.status === 'active' || ancestor.status === 'starting')
+        ) {
             const ancestorSingle = lastSingleRegistration(ancestor, token)
-            if (
-                ancestorSingle !== undefined &&
-                singletonWinner(runtime, ancestor, ancestorSingle) !== undefined
-            ) {
-                return true
+            if (ancestorSingle !== undefined) {
+                const owned = singletonWinner(runtime, ancestor, ancestorSingle)
+                if (
+                    owned !== undefined &&
+                    (owned.session.status === 'active' || owned.session.status === 'starting')
+                ) {
+                    return true
+                }
             }
         }
         if (declared !== undefined && declared.owner !== runtime) {
             return true
         }
+    }
+    if (!scope.authoritative && typeof token === 'string') {
+        return dispatchRequest(runtime, session.adapterHost, token, false).length > 0
     }
     return false
 }
@@ -785,7 +1057,9 @@ function isUsedResolvable(
 export function detectUsesCycle(providers: readonly ProviderRegistration[]): boolean {
     const byToken = new Map<TokenLike, ProviderRegistration>()
     for (const registration of providers) {
-        byToken.set(registration.token, registration)
+        if (!registration.multi) {
+            byToken.set(registration.token, registration)
+        }
     }
     const visiting = new Set<TokenLike>()
     const visited = new Set<TokenLike>()
@@ -841,12 +1115,23 @@ export function createRequestHandler(
                     registration.multi &&
                     isWinningSingleton(runtime, registration),
             )
+            const capture = runtime.activeMultiCaptures.get(detail)
+            if (capture !== undefined) {
+                recordLocalMultiCapture(capture, session, registrations, detail)
+                return
+            }
             for (const registration of registrations) {
                 detail.callback(resolveProviderValue(runtime, session, registration))
             }
             return
         }
         if (detail.resolved === true) {
+            return
+        }
+        const probe = runtime.activeSingleProbes.get(detail)
+        if (probe !== undefined && probe.stopAt === session) {
+            probe.reachedLocal = true
+            detail.resolved = true
             return
         }
         const registration = lastSingleRegistration(session, token)

@@ -474,27 +474,29 @@ export const themeToken = defineToken<'dark' | 'light'>('public')('app:theme')
 **適用情境**：伺服器端算出一份狀態，交給模板渲染。**本庫不寫 HTML，也不從 HTML 讀回**（[05-ssr.md](./05-ssr.md) §5.1）。
 
 ```ts
-import { createContext, dispose, mount, pipe, read } from '@sandlada/document-context'
+import { createContext, pipe } from '@sandlada/document-context'
+import { createSsrApplication } from '@sandlada/document-context/infrastructure/ssr'
 
 const blueprint = pipe(
     createContext({ title: 'Hello' }),
 )
 
 export async function render(): Promise<string> {
-    // 示意：每個請求各自一個 Application；取得占位宿主的方式於實作期決定
+    // 每個請求各自一個 Application，互不共用 singleton 與 keyed 表
     const app = createSsrApplication()
-    const serverHost = app.serverHost
+    const serverHost = { kind: 'server' as const }
 
-    const session = mount(blueprint)(serverHost)
+    const session = app.mount(blueprint)(serverHost)
     await session.ready
 
-    const state = read((value) => value)(session)
+    const state = app.read((value) => value)(session)
 
     // 模板是呼叫者的事：字串格式、HTML 跳脫、放在哪個 <script> 都不歸本庫
     // （escapeHtml 是呼叫者自己的工具函式，不是本庫提供）
     const html = `<h1>${escapeHtml(state.title)}</h1>`
 
-    dispose(session)
+    app.dispose(session)
+    app.release()
     return html
 }
 ```
@@ -536,9 +538,10 @@ await session.ready
 **示意：假 Application 的組裝**（ports 的確切形狀於**實作期**決定）：
 
 ```ts
-// 示意：假 host adapter 與假排程器的形狀於實作期決定
+// 示意：假 host adapter 與假排程器的形狀範例
 import { expect } from 'vitest'
-import { createApplication, createContext, pipe, read, update } from '@sandlada/document-context'
+import { createContext, pipe } from '@sandlada/document-context'
+import { createApplication } from '@sandlada/document-context/application'
 
 const blueprint = pipe(
     createContext({ count: 0 }),
@@ -546,16 +549,16 @@ const blueprint = pipe(
 
 const app = createApplication({
     host: {
-        toHost: (native: unknown) => fakeHost,
+        normalize: (native: unknown) => fakeHost,
         connectivity: fakeConnectivity,
         scheduler: fakeClock,
-        scopeTransport: fakeScopeTransport,
+        scope: fakeScopeTransport,
         tokens: fakeTokens,
     },
 })
 
 // 示意：非 DOM 占位宿主；SSR 與測試共用同一種形狀
-const serverHost = { kind: 'server' }
+const serverHost = { kind: 'server' as const }
 
 const session = app.mount(blueprint)(serverHost)
 await session.ready

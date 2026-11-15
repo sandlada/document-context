@@ -7,7 +7,7 @@
 
 import { DocumentContextError } from '../../domain/model/errors'
 import { validateTokenName, type TokenLike } from '../../domain/model/token'
-import type { Blueprint } from '../../domain/model/blueprint'
+import { copyState, type Blueprint } from '../../domain/model/blueprint'
 import type { Host, ServerHost, Session } from '../../domain/model/session'
 import type { ApplicationRuntime } from '../context'
 import { SessionRuntime } from '../session'
@@ -150,7 +150,7 @@ export function mountSession<S, TTarget = unknown>(
 
     if (occupying !== undefined && (onConflict === 'replace' || onConflict === 'reset')) {
         if (onConflict === 'reset') {
-            seed = occupying.snapshot()
+            seed = copyState(occupying.snapshot())
         }
         occupying.dispose('conflict')
         runtime.unregisterSession(occupying)

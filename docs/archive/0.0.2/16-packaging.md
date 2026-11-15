@@ -12,11 +12,11 @@
 
 | 子路徑 | 承載 | 誰該用 |
 | :--- | :--- | :--- |
-| `.` | 公共動詞 + 預設 Application（[11-composition.md](./11-composition.md) §11.4） | 一般使用者；不需要自組 ports 時 |
-| `./application` | `createApplication` 與 Application 表面 | 自組 ports、測試裝配 |
-| `./domain` | 領域模型與 port 契約 | port 實作者、進階整合 |
+| `.` | 公共動詞 + 預設 Application + 預接線 `createApplication(options?)` 與 `getDefaultApplication` / `setDefaultApplication`（[11-composition.md](./11-composition.md) §11.4） | 一般使用者；不需要自組 ports 時 |
+| `./application` | 純 port 注入版 `createApplication(ports)` 與 Application 表面 | 自組 ports、測試裝配 |
+| `./domain` | 領域模型、內部純工具（如 `copyState` / `isPlainObject`）與 port 契約 | port 實作者、進階整合 |
 | `./infrastructure/dom` | DOM adapter：集中觀察者、Context Protocol、keyed 身分讀寫 | 瀏覽器環境 |
-| `./infrastructure/ssr` | SSR adapter：`serverHost` 占位與請求級隔離 | 伺服器環境 |
+| `./infrastructure/ssr` | SSR adapter：`createSsrApplication`、`ServerHost` 占位與請求級隔離 | 伺服器環境 |
 | `./package.json` | 版本等套件 metadata | 工具鏈 |
 
 ### 16.1.2 明確**沒有**的子路徑
@@ -30,7 +30,7 @@
 
 ### 16.1.3 匯出面的約束
 
-1. 根入口**不得** re-export 內部模組（`domain` 的內部類別、中介層 util）。
+1. 根入口**不得** re-export 內部模組或純內部工具函式（如 `copyState`、`isPlainObject` 僅保留於 `./domain`）。
 2. 根入口**不得**提供 `*Sync` 動詞（[01-api.md](./01-api.md) §1.1；`API #2`）。
 3. 根入口**不得**提供 persist / serialize / hydrate（[08-injection.md](./08-injection.md) §8.3）。
 4. 每一個子路徑**必須**自帶型別產物（`.d.ts`），且型別只引用該子路徑自己宣告的東西——不得讓 `./domain` 的型別反向引用 `./infrastructure/dom`。
@@ -46,30 +46,35 @@
     "exports": {
         ".": {
             "types": "./build/index.d.ts",
-            "import": "./build/index.js"
+            "import": "./build/index.js",
+            "default": "./build/index.js"
         },
         "./application": {
             "types": "./build/application/index.d.ts",
-            "import": "./build/application/index.js"
+            "import": "./build/application/index.js",
+            "default": "./build/application/index.js"
         },
         "./domain": {
             "types": "./build/domain/index.d.ts",
-            "import": "./build/domain/index.js"
+            "import": "./build/domain/index.js",
+            "default": "./build/domain/index.js"
         },
         "./infrastructure/dom": {
             "types": "./build/infrastructure/dom/index.d.ts",
-            "import": "./build/infrastructure/dom/index.js"
+            "import": "./build/infrastructure/dom/index.js",
+            "default": "./build/infrastructure/dom/index.js"
         },
         "./infrastructure/ssr": {
             "types": "./build/infrastructure/ssr/index.d.ts",
-            "import": "./build/infrastructure/ssr/index.js"
+            "import": "./build/infrastructure/ssr/index.js",
+            "default": "./build/infrastructure/ssr/index.js"
         },
         "./package.json": "./package.json"
     }
 }
 ```
 
-**只提供 `import` 條件**：`require` / CJS 條目**不**出現（見 §16.2）。
+**只提供 ESM 條件（`import` / `default` 與 `types`）**：`require` / CJS 條目**不**出現（見 §16.2）。
 
 **本代沒有 `./infrastructure/storage`。** 儲存是明列在外的範圍；舊線的 `./infrastructure/storage` 子路徑**不得**被帶回來（§16.5）。
 
@@ -96,7 +101,7 @@
 | 項目 | 值 | 理由 |
 | :--- | :--- | :--- |
 | `type` | `module` | ESM only |
-| 產物格式 | ESM only | **不**提供 CJS 產物；`exports` 只列 `import`（與 `types`） |
+| 產物格式 | ESM only | **不**提供 CJS 產物；`exports` 只列 `import` / `default`（與 `types`） |
 | `sideEffects` | `false` | 見 §16.3 |
 | 副檔名 | 不加 `.mjs` / `.cjs` | 單一 `type: module` 即可 |
 
@@ -149,13 +154,13 @@
 
 ### 16.3.3.1 本代採用：機制 1 + 機制 3
 
-`0.1.0-alpha.0` 的根入口採用**延遲建立**與**能力探測**：
+`0.0.2-20261105.a`（`0.1.x` 基線）的根入口採用**延遲建立**與**能力探測**：
 
 - 預設 Application 在**第一次 Phase 2 動詞呼叫**時才建立（`getDefaultApplication()`），匯入階段不建立實例。
 - DOM adapter 的 module 層級**不**讀取任何 DOM 全域；`document` 只在建立 adapter 時被讀取，讀不到就拋 `DocumentContextError('HOST_INVALID')` 並說明「沒有可用的 document」——**不是** `document is not defined` 的意外。
 - 根入口的 smoke 測試固定這個契約：Node 環境匯入根入口**不**觸及 `document` / `window` / `MutationObserver` / `requestAnimationFrame`（`src/index.unit-test.ts`）。
 
-**取捨（要寫在實作文件裡）**：DOM adapter 與根入口在同一個 module graph 內，因此**只**匯入根入口的 SSR bundle 會帶著約 1.7 KB（gzip、minified）的 DOM 程式碼。不想帶它的 SSR 使用者應改用子路徑匯入：`@sandlada/document-context/application` + `@sandlada/document-context/domain` + `@sandlada/document-context/infrastructure/ssr`——那條路徑**不**包含 DOM adapter。`sideEffects: false` 的承諾仍然成立：模組求值階段沒有任何可觀察副作用。
+**取捨（要寫在實作文件裡）**：DOM adapter 與根入口（含預接線 `createApplication`）在同一個 module graph 內，因此**只**匯入根入口的 SSR bundle 會帶著約 2.7 KB（gzip、minified）的 DOM 程式碼。不想帶它的 SSR 使用者應改用子路徑匯入：`@sandlada/document-context/application` + `@sandlada/document-context/domain` + `@sandlada/document-context/infrastructure/ssr`——那條路徑**不**包含 DOM adapter。`sideEffects: false` 的承諾仍然成立：模組求值階段沒有任何可觀察副作用。
 
 ### 16.3.4 按需子路徑
 
@@ -172,32 +177,33 @@
 
 ### 16.4.1 建議預算
 
-下列是**建議值**，在實作落地前依實測調整。單位為 **gzip 壓縮後**；**不含 `rxjs`**（它是 peer dependency，由使用者的 bundler 決定）。
+下列是**建議值**，依實際落地與功能補齊後的實測值調整。單位為 **gzip 壓縮後**；**不含 `rxjs`**（它是 peer dependency，由使用者的 bundler 決定）。
 
-| 產物 | 建議預算 | 實測（`0.1.0-alpha.0`） |
+| 產物 | 建議預算 | 實測（`0.0.2-20261105.a`） |
 | :--- | :--- | :--- |
-| 根入口 `.` | <= 12 KB | **11.8 KB** |
-| `./application` | <= 4 KB | **10.4 KB** |
-| `./domain` | <= 3 KB | **0.9 KB** |
-| `./infrastructure/dom` | <= 8 KB | **1.7 KB** |
-| `./infrastructure/ssr` | <= 2 KB | **10.2 KB** |
-| 全部合計 | <= 20 KB | **11.8 KB**（根入口閉包） |
+| 根入口 `.` | <= 16 KB | **15.2 KB** |
+| `./application` | <= 14 KB | **13.0 KB** |
+| `./domain` | <= 3 KB | **1.1 KB** |
+| `./infrastructure/dom` | <= 8 KB | **2.7 KB** |
+| `./infrastructure/ssr` | <= 14 KB | **12.8 KB** |
+| 全部合計（閉包 / 磁碟 JS 總量） | <= 20 KB（閉包） | **15.2 KB**（根入口閉包；`unbundle: true` 磁碟 JS 總計 51.5 KB gz） |
 
-實測方式：以 rolldown 對建置產物做 minify + tree-shake 後取 gzip；**不含 `rxjs`**。
+實測方式：`tsdown.config.ts` 以 `unbundle: true` 輸出保留模組圖的 ESM 產物；閉包體積以 Vite 8（Oxc minify + tree-shake，`external: ['rxjs']`）對建置產物單入口打包後取 gzip，**不含 `rxjs`**。
 
-預算的理由：根入口要裝下 Phase 1 運算子 + Phase 2 動詞 + 預設 Application 的骨架，因此給到 12 KB；`./domain` 與 `./application` 是「自組 ports」使用者的入口，必須輕；`./infrastructure/dom` 承載觀察者與 Context Protocol，是最大的一塊。
+預算的理由：根入口要裝下 Phase 1 運算子 + Phase 2 動詞 + 預接線 `createApplication` + 預設 Application 骨架；`./domain` 與 `./application` 是「自組 ports」使用者的入口，必須維持純粹；`./infrastructure/dom` 承載觀察者與 Context Protocol 傳輸。
 
 > 預算**不含** `rxjs`。使用者實際付出的代價取決於他的 bundler 能挑出多少運算子；本庫**不得**為了省體積而自行 re-export 大量 RxJS 表面。
 
-### 16.4.1.1 實測後的調整（`0.1.0-alpha.0`）
+### 16.4.1.1 實測後的調整（`0.0.2-20261105.a`）
 
-`./application` 與 `./infrastructure/ssr` **超出**建議預算，理由與處理：
+相較最初規劃草案（`0.1.0-alpha.0`），本代實際閉包實測如下，依 §16.4.2 檢查過依賴圖：
 
-- `./application`（10.4 KB）：這是整個組合根的骨架——會話執行期、解析器、作用域生命週期、三條串流與全部 Phase 2 動詞都在這裡。建議預算 4 KB 是**在實作落地前**給的估計值，落地後依 §16.4.2 的流程檢查過依賴圖：沒有重量級 runtime 依賴（僅 `rxjs` peer）、沒有阻擋 tree-shaking 的 module 層級副作用、DOM adapter **不在**這個子路徑裡。放寬到 **12 KB**。
-- `./infrastructure/ssr`（10.2 KB）：SSR 入口本身只有 1.7 KB 的自有程式碼，但它**必須**帶著 `./application`（同一個組合根），因此數字與 `./application` 相同。SSR 使用者本來就會用到 application 層，實際增量只有 1.7 KB。建議預算由 2 KB 改為 **12 KB**（= `./application` + SSR 自有程式碼）。
-- 根入口閉包 **11.8 KB**，仍在 12 KB 的建議預算之內。
+- **根入口 `.`（15.2 KB gz）**：加入預接線 `createApplication`（裁定 `C-2`）與 `uses` 延遲依賴解析／跨 Application 交錯（interleaved）`injectAll`／`activeSingleProbes` 與 `attach` `RX #7` 自動清理等正確性修補後，閉包自 11.8 KB 增至 **15.2 KB**；依賴圖確認無任何額外 runtime 依賴、無 `sideEffects` 阻塞，建議預算由 12 KB 調至 **16 KB**。
+- **`./application`（13.0 KB gz）**：涵蓋整套會話執行期、解析器、作用域生命週期、三條串流與全部 Phase 2 動詞。建議預算由最初估計值調至 **14 KB**（DOM adapter 不在這個子路徑裡）。
+- **`./infrastructure/ssr`（12.8 KB gz）**：SSR 自有程式碼極輕，但包含 `./application` 同一個執行期骨架；建議預算同步調整為 **14 KB**。
+- **`./domain`（1.1 KB gz）**與 **`./infrastructure/dom`（2.7 KB gz）** 仍在原預算內。
 
-放寬理由依 §16.4.2 記錄於此，並在 CHANGELOG 標記為 `BREAKING` 級的預算調整（非行為變更）。
+放寬理由依 §16.4.2 記錄於此。
 
 ### 16.4.2 超預算時的處理流程
 
@@ -227,13 +233,15 @@
 
 執行順序與失敗定位見 [15-testing.md](./15-testing.md) §15.10。
 
-### 16.5.2 建議閘門
+### 16.5.2 建議閘門（可選 `pnpm dlx` 檢查）
 
-| 工具 | 檢查什麼 | 什麼時候必跑 |
+以下工具未固定列為 repo 的 `devDependencies`，於發布前可選擇性透過 `pnpm dlx` 臨時執行確認（不強制寫入 `package.json`）：
+
+| 工具 | 檢查什麼 | 執行建議 |
 | :--- | :--- | :--- |
-| `publint` | `exports` / `engines` / `sideEffects` / 副檔名一致性 | rc 之前必跑 |
-| `@arethetypes/wrong` | 型別產物與實際 runtime 行為是否一致 | rc 之前必跑 |
-| `size-limit` | §16.4 的體積預算 | rc 之前必跑 |
+| `publint` | `exports` / `engines` / `sideEffects` / 副檔名一致性 | `pnpm dlx publint`（發布 rc 前建議） |
+| `@arethetypes/wrong` | 型別產物與實際 runtime 行為是否一致 | `pnpm dlx @arethetypes/wrong`（發布 rc 前建議） |
+| `size-limit` | §16.4 的體積預算 | `pnpm dlx size-limit` / Vite 閉包量測（變更產物大小時建議） |
 
 ### 16.5.3 產物校驗
 
@@ -331,14 +339,14 @@
 | README | `packages/document-context/README.md` | **canonical**；根目錄為符號連結。**只**編輯套件內的檔案 |
 | CHANGELOG | `packages/document-context/CHANGELOG.md` | Keep a Changelog 格式；每個 `BREAKING` 條目**必須**對應[遷移指南](./17-migration.md)的一節 |
 | LICENSE / CODE_OF_CONDUCT / SECURITY | `packages/document-context/` | 同上；根目錄為符號連結 |
-| 設計文件 | `docs/next-version/` | 行為契約的單一事實來源；實作期決定的事項（型別、匯出細節）**必須**回寫到相關章節 |
+| 設計文件 | `docs/archive/0.0.2/` | 行為契約的單一事實來源；實作期決定的事項（型別、匯出細節）**必須**回寫到相關章節 |
 | 網站 | `packages/site/`（Starlight） | 目前是 **v0.0.1 快照**；刷新為 `0.1.x` 的後續工作，**不**阻擋發布 |
 
 ### 16.8.1 Starlight 網站
 
 - `packages/site/` 目前的內容是 **v0.0.1 的快照**，不是 `0.1.x` 的契約，也不是相容性保證。
-- 刷新網站屬於「下一版工作」：把 `docs/next-version/` 的敘事層與規範層轉成網站內容，標明版本對應。
-- 網站**不得**先於文件改變行為語意；兩者不一致時以 `docs/next-version/` 為準。
+- 刷新網站屬於「下一版工作」：把 `docs/archive/0.0.2/` 的敘事層與規範層轉成網站內容，標明版本對應。
+- 網站**不得**先於文件改變行為語意；兩者不一致時以 `docs/archive/0.0.2/` 為準。
 - 網站更新**不得**阻擋 `0.1.x` 的 alpha / beta / rc 發布。
 
 ### 16.8.2 文件回寫的觸發點

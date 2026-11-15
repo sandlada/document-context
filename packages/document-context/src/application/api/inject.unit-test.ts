@@ -244,7 +244,7 @@ describe('inject', () => {
         expect(outcome).toMatchObject({ code: 'DISPOSED_SESSION' })
     })
 
-    it('[SCOPE #13] pending 溢位以 PENDING_LIMIT_EXCEEDED 拒絕', async () => {
+    it('[SCOPE #13][ERR #13] pending 溢位以 PENDING_LIMIT_EXCEEDED 拒絕', async () => {
         const { app, adapter } = createTestApplication({ limits: { maxPendingInjections: 1 } })
         const first = adapter.createHost()
         const second = adapter.createHost()

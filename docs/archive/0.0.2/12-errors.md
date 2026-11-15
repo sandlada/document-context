@@ -29,15 +29,15 @@
 | # | `code` | 觸發 | 出現位置 | 致命 |
 | :--- | :--- | :--- | :--- | :--- |
 | `ERR #1` | `UNCONNECTED_HOST` | 瀏覽器中對未連線元素 `mount`；或匿名會話在初始化期間確認斷線 | throw / `ready` 拒絕 | 是 |
-| `ERR #2` | `HOST_INVALID` | 掛載對象不是元素（文字節點、文件片段、非節點）；或暫停期間 `native()` 對應的節點已被回收 | throw / `ready` 拒絕 | 是 |
+| `ERR #2` | `HOST_INVALID` | 掛載對象不是有效宿主（文字節點、文件片段、非元素）；SSR 應用遇到不支援的宿主；或於無 DOM 環境（如 Node）呼叫依賴瀏覽器 `document` 的根入口動詞／`createApplication` | throw | 是 |
 | `ERR #3` | `TOKEN_INVALID` | token 名稱不符合 `namespace:name` 規則 | throw | 是 |
 | `ERR #4` | `KEYED_CONFLICT` | 兩個已連線宿主持有同一個 keyed token；或同一宿主的身分衝突 | throw | 是 |
 | `ERR #5` | `SINGLETON_CONFLICT` | 同一 Application 內重複註冊同名 singleton | `errors$` | 否 |
-| `ERR #6` | `UNKNOWN_SERVICE` | `Session` 目標上找不到可解析的單值註冊且未開 `wait`；`uses` 宣告的依賴無法解析 | Promise 拒絕 / 串流錯誤 / `ready` 拒絕 | 是 |
+| `ERR #6` | `UNKNOWN_SERVICE` | `Session` 目標上找不到可解析的單值註冊且未開 `wait`；`uses` 宣告的依賴無法解析；或在 SSR 環境以非 `Session` 目標呼叫 `inject` | Promise 拒絕 / 串流錯誤 / `ready` 拒絕 | 是 |
 | `ERR #7` | `CIRCULAR_DEPENDENCY` | `uses` 圖有環，或動態等待繞回自己 | `ready` 拒絕 / Promise 拒絕 / 串流錯誤 | 是 |
 | `ERR #8` | `DISPOSED_SESSION` | 對已 `disposed` 的會話呼叫 `inject` | Promise 拒絕 / 串流錯誤 | 是 |
 | `ERR #9` | `HOOK_ERROR` | `onMount` 以外的鉤子拋錯或拒絕 | `errors$` | 否 |
-| `ERR #10` | `MOUNT_ABORTED` | （已廢止；依 E-1 裁決由 `signal.reason` 直接拒絕，不另設碼） | `ready` 拒絕 | 是 |
+| `ERR #10` | `MOUNT_ABORTED` | **已廢止（裁定 E-1）**；`MountOptions.signal` 中止時直接以 `signal.reason` 拒絕 `ready`，此碼已自 `ErrorCode` 移除 | — | — |
 | `ERR #11` | `FOREIGN_SESSION` | 對某個 `Session` 操作的 Application 不是 mount 出該 Session 的那一個（[11-composition](./11-composition.md) §11.4） | throw | 是 |
 | `ERR #12` | `INVALID_OPTIONS` | 掛載選項組合不合法（例如 `suspensionTtlMs: Infinity` 未搭配 `retention: 'pinned'`） | throw | 是 |
 | `ERR #13` | `PENDING_LIMIT_EXCEEDED` | 同一 Application 的 pending 注入數量超過上限 | Promise 拒絕 / 串流錯誤 | 是 |
@@ -54,7 +54,9 @@
 
 掛載對象必須是元素。文字節點、文件片段、任意非節點物件一律拒絕。
 
-暫停期間 `native()` 的語意是「解參考或拋錯」：節點仍可取回時回傳它；節點已被回收時拋 `HOST_INVALID`。恢復後 `native()` 重新指向新宿主。
+在缺少全域 `document` 的環境（例如 Node / SSR）直接呼叫根入口動詞（或未顯式傳入實例的預設 Application 操作）時，`getDefaultApplication()` 會因無法建立預設 DOM 宿主而優先拋出 `HOST_INVALID`；此時即便傳入來自其他實例的 `Session`，也不會走到 `FOREIGN_SESSION`（見 `ERR #11`）。
+
+依裁定 `E-3`，暫停期間的宿主節點生命週期改為弱參考或按宿主能力維護，不再保證在被 GC 回收時由 `native()` 主動拋出 `HOST_INVALID`。
 
 ### `ERR #3` — `TOKEN_INVALID`
 
@@ -76,6 +78,8 @@
 ### `ERR #6` — `UNKNOWN_SERVICE`
 
 `Session` 目標的 `inject` 在藍圖與既有 `active` 祖先都找不到該 token 時，預設**立即拒絕**。需要等待「也許稍後會出現的祖先」時傳 `wait: true`。
+
+在 SSR 等無祖先傳輸能力的環境中，對非 `Session` 目標呼叫 `inject` 亦會立即拒絕並回傳 `UNKNOWN_SERVICE`。
 
 `uses` 宣告的依賴若無法解析，`ready` 以 `UNKNOWN_SERVICE` 拒絕——宣告錯了就是錯了，不會等到永遠。
 
@@ -101,7 +105,7 @@
 
 對某個 `Session` 做 `update` / `inject` / `dispose` 的 Application，必須是 mount 出該 Session 的那一個。跨實例操作同一個 `Session` **必須被拒絕**，不得靜默 `no-op`——靜默失敗會讓跨實例的 bug 難以追查（見 [11-composition](./11-composition.md) §11.4）。
 
-這個碼只在**動詞的目標是 Session** 時出現：目標是元素時，元素只屬於它的文件，不存在跨 Application 的問題。
+這個碼只在**動詞的目標是 Session** 且目前環境能建立或取得該 Application 實例時出現：目標是元素時，元素只屬於它的文件，不存在跨 Application 的問題；在無全域 `document` 的 Node 環境直接透過根入口預設 Application 操作其他實例的 `Session` 時，會先在 `getDefaultApplication()` 觸發 `HOST_INVALID`（見 `ERR #2`）。
 
 ### `ERR #12` — `INVALID_OPTIONS`
 
@@ -118,7 +122,7 @@
 | 動作 | 結果 |
 | :--- | :--- |
 | 退訂 `inject$` / `injectAll$` | 串流 `complete()`，不送錯誤 |
-| `MountOptions.signal` abort | `ready` 以 `signal.reason` 拒絕（見 `MOUNT_ABORTED`） |
+| `MountOptions.signal` abort | `ready` 以 `signal.reason` 拒絕 |
 | 目標元素確認斷線 | 元素目標的等待以 `UNCONNECTED_HOST` 結束 |
 | 所屬會話 `dispose` | 等待以 `DISPOSED_SESSION` 結束 |
 | 會話 `disposed` | `update` 回傳 `false`，不拋錯 |

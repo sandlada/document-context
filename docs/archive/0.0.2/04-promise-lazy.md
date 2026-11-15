@@ -103,7 +103,7 @@ interface InjectAllOptions {
 | `from-bottom-to-top` | 由**近**到**遠**（從目標元素向祖先，鏈的「底」→「頂」） | 是 |
 | `from-top-to-bottom` | 由**遠**到**近**（祖先 → 目標，鏈的「頂」→「底」） | |
 
-深度沿 **composed 祖先鏈**量：普通父節點與 shadow host（`HostPort.parent`），與 [03-dom.md](./03-dom.md) 的作用域一致。
+深度沿 **composed 祖先鏈**量：普通父節點與 shadow host（`Host.parent`），與 [03-dom.md](./03-dom.md) 的作用域一致。
 
 **同一個宿主**上若有多筆 `multi: true` 註冊，它們在結果陣列裡保持 **藍圖註冊順序**；跨宿主時再按上面的 `direction` 排各宿主的那一組。
 

@@ -134,11 +134,11 @@ sequenceDiagram
 
 `context-request` / `context-mount` / `context-dispose` 均 **`composed: true`**，會穿過 open shadow 邊界，在 light DOM 祖先上與 shadow 內宿主之間連續傳遞。
 
-作用域 walk 與事件冒泡使用同一條 **composed 祖先鏈**（`HostPort.parent`）。見 [03-dom.md](./03-dom.md) §3.2、[09-mount-host.md](./09-mount-host.md) §9.7。
+作用域 walk 與事件冒泡使用同一條 **composed 祖先鏈**（`Host.parent`）。見 [03-dom.md](./03-dom.md) §3.2、[09-mount-host.md](./09-mount-host.md) §9.7。
 
 ## 10.5 跨 bundle
 
-不同 **`createApplication`** / 不同 script **不**共享 JS 模組與 **singleton 槽**，**共享** DOM 事件與 token 字串。消費 bundle 派發 `context-request`，提供者 bundle 在祖先宿主上 `mount` 並在 `active` 後派發 `context-mount`。見 [07-tokens.md](./07-tokens.md)、[11-composition.md](./11-composition.md)。
+不同 **`createApplication`** / 不同 script **不**共享 JS 模組與 **singleton 槽**，**共享** DOM 事件、token 字串與全局 `Symbol.for` 傳輸鍵（`contextRequestSource` 與元素宣告註冊表鍵）。消費 bundle 派發 `context-request`，提供者 bundle 在祖先宿主上 `mount` 並在 `active` 後派發 `context-mount`。見 [07-tokens.md](./07-tokens.md)、[11-composition.md](./11-composition.md)。
 
 ## 10.6 反模式
 

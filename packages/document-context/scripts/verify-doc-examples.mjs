@@ -4,9 +4,11 @@ import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const srcDir = path.resolve(__dirname, '../src')
+const packageDir = path.resolve(__dirname, '..')
+const srcDir = path.resolve(packageDir, 'src')
 
-// Use TypeScript compiler from site workspace where TS compiler API is available
+// Use TypeScript 6.x compiler API from site workspace: the package's local `typescript`
+// dependency is the native tsgo preview (`ts.createSourceFile` / `createProgram` are absent).
 const siteRequire = createRequire(path.resolve(__dirname, '../../site/package.json'))
 const ts = siteRequire('typescript')
 
@@ -25,7 +27,7 @@ function collectTsFiles(dir) {
 }
 
 const files = collectTsFiles(srcDir)
-let totalExamples = 0
+const examples = []
 let failedExamples = 0
 
 console.log(`Scanning ${files.length} source files for @example blocks...`)
@@ -34,14 +36,11 @@ for (const file of files) {
     const content = fs.readFileSync(file, 'utf8')
     const relPath = path.relative(srcDir, file).replace(/\\/g, '/')
 
-    // Match JSDoc @example code blocks
     const exampleRegex = /@example\s*\r?\n\s*\*?\s*```(?:ts|typescript)\r?\n([\s\S]*?)```/g
     let match
 
     while ((match = exampleRegex.exec(content)) !== null) {
-        totalExamples += 1
         const rawCode = match[1]
-        // Strip leading comment asterisks and whitespace
         const cleanCode = rawCode
             .split('\n')
             .map((line) => line.replace(/^\s*\*\s?/, ''))
@@ -54,30 +53,6 @@ for (const file of files) {
             continue
         }
 
-        // Verify syntax using TypeScript compiler parser
-        const sourceFile = ts.createSourceFile(
-            'example.ts',
-            cleanCode,
-            ts.ScriptTarget.ESNext,
-            true,
-            ts.ScriptKind.TS,
-        )
-
-        // Check for syntax diagnostics
-        const diagnostics = sourceFile.parseDiagnostics || []
-        if (diagnostics.length > 0) {
-            console.error(`❌ Syntax error in @example block from ${relPath}:`)
-            for (const diag of diagnostics) {
-                console.error(`   - ${diag.messageText}`)
-            }
-            console.error('--- Code Snippet ---')
-            console.error(cleanCode)
-            console.error('--------------------')
-            failedExamples += 1
-            continue
-        }
-
-        // Verify it's not a trivial 1-line call (must have context/setup/verification)
         const nonCommentLines = cleanCode
             .split('\n')
             .map((l) => l.trim())
@@ -86,14 +61,86 @@ for (const file of files) {
         if (nonCommentLines.length < 3) {
             console.warn(`⚠️ Warning: @example in ${relPath} seems very short (${nonCommentLines.length} lines)`)
         }
+
+        const virtualName = path.join(
+            packageDir,
+            `__doc_example_${examples.length}_${relPath.replace(/[\\/]/g, '_')}`,
+        )
+        const moduleSource = /\b(?:import|export)\b/.test(cleanCode) ? cleanCode : `${cleanCode}\nexport {}`
+        examples.push({ relPath, virtualName, cleanCode, moduleSource })
     }
 }
 
-console.log(`\nVerified ${totalExamples} @example block(s) across ${files.length} source files.`)
+const compilerOptions = {
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    moduleDetection: ts.ModuleDetectionKind.Force,
+    lib: ['lib.esnext.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'],
+    strict: true,
+    exactOptionalPropertyTypes: true,
+    noUncheckedIndexedAccess: true,
+    isolatedModules: true,
+    skipLibCheck: true,
+    noEmit: true,
+    baseUrl: packageDir,
+    paths: {
+        '@sandlada/document-context': ['src/index.ts'],
+        '@sandlada/document-context/application': ['src/application/index.ts'],
+        '@sandlada/document-context/domain': ['src/domain/index.ts'],
+        '@sandlada/document-context/infrastructure/dom': ['src/infrastructure/dom/index.ts'],
+        '@sandlada/document-context/infrastructure/ssr': ['src/infrastructure/ssr/index.ts'],
+    },
+}
+
+const virtualFiles = new Map(examples.map((ex) => [path.normalize(ex.virtualName), ex.moduleSource]))
+const host = ts.createCompilerHost(compilerOptions)
+const originalGetSourceFile = host.getSourceFile.bind(host)
+const originalFileExists = host.fileExists.bind(host)
+const originalReadFile = host.readFile.bind(host)
+
+host.fileExists = (fileName) =>
+    virtualFiles.has(path.normalize(fileName)) || originalFileExists(fileName)
+host.readFile = (fileName) =>
+    virtualFiles.get(path.normalize(fileName)) ?? originalReadFile(fileName)
+host.getSourceFile = (fileName, languageVersion, onError, shouldCreateNewSourceFile) => {
+    const virtual = virtualFiles.get(path.normalize(fileName))
+    if (virtual !== undefined) {
+        return ts.createSourceFile(fileName, virtual, languageVersion, true, ts.ScriptKind.TS)
+    }
+    return originalGetSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile)
+}
+
+const program = ts.createProgram(
+    examples.map((ex) => ex.virtualName),
+    compilerOptions,
+    host,
+)
+
+for (const ex of examples) {
+    const sf = program.getSourceFile(ex.virtualName)
+    const diagnostics = [
+        ...program.getSyntacticDiagnostics(sf),
+        ...program.getSemanticDiagnostics(sf),
+    ]
+    if (diagnostics.length > 0) {
+        console.error(`❌ Error in @example block from ${ex.relPath}:`)
+        for (const diag of diagnostics) {
+            const text = ts.flattenDiagnosticMessageText(diag.messageText, '\n')
+            console.error(`   - TS${diag.code}: ${text}`)
+        }
+        console.error('--- Code Snippet ---')
+        console.error(ex.cleanCode)
+        console.error('--------------------')
+        failedExamples += 1
+    }
+}
+
+console.log(`\nVerified ${examples.length} @example block(s) across ${files.length} source files.`)
 
 if (failedExamples > 0) {
-    console.error(`\n❌ Failed: ${failedExamples} example(s) have errors.`)
+    console.error(`\n❌ Failed: ${failedExamples} example(s) have syntax or semantic/type errors.`)
     process.exit(1)
 } else {
-    console.log('✅ All @example blocks parsed successfully with 0 errors!')
+    console.log('✅ All @example blocks type-checked cleanly with 0 errors!')
 }
