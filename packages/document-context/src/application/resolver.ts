@@ -425,11 +425,20 @@ function factoryMarker(registration: ProviderRegistration): string {
  * @param registration - The registration being requested again.
  * @returns `true` when the wait has circled back to that factory.
  */
+interface StackLimitHolder {
+    stackTraceLimit?: number | undefined
+}
+
 function factoryIsAncestor(registration: ProviderRegistration): boolean {
-    const previousLimit = Error.stackTraceLimit
-    Error.stackTraceLimit = Number.POSITIVE_INFINITY
+    const errorCtor = Error as unknown as StackLimitHolder
+    const previousLimit = errorCtor.stackTraceLimit
+    if (typeof previousLimit === 'number') {
+        errorCtor.stackTraceLimit = Number.POSITIVE_INFINITY
+    }
     const stack = new Error().stack
-    Error.stackTraceLimit = previousLimit
+    if (typeof previousLimit === 'number') {
+        errorCtor.stackTraceLimit = previousLimit
+    }
     if (stack === undefined) {
         return false
     }

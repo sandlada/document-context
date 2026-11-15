@@ -7,6 +7,7 @@
  */
 
 import { DocumentContextError } from '../domain/model/errors'
+import type { ProviderRegistration } from '../domain/model/blueprint'
 import type { Host } from '../domain/model/session'
 import type { TokenLike } from '../domain/model/token'
 import type { ApplicationRuntime, InjectDirection, PendingRequest } from './context'
@@ -19,7 +20,24 @@ import {
     locateMulti,
     locateSingle,
     resolveProviderValue,
+    type MultiGroup,
 } from './resolver'
+
+type AttemptTarget =
+    | {
+          readonly kind: 'local-single'
+          readonly session: SessionRuntime<any>
+          readonly registration: ProviderRegistration
+      }
+    | { readonly kind: 'local-multi'; readonly groups: readonly MultiGroup[] }
+    | { readonly kind: 'foreign' }
+
+interface InFlightAttempt {
+    id: number
+    target: AttemptTarget | null
+}
+
+const inFlight = new WeakMap<PendingRequest, InFlightAttempt>()
 
 /** The options of a pending request. */
 export interface PendingRequestOptions {
@@ -93,6 +111,12 @@ export function createPendingRequest(
         },
     }
     const release = (): void => {
+        const attempt = inFlight.get(request)
+        if (attempt !== undefined) {
+            attempt.id += 1
+            attempt.target = null
+            inFlight.delete(request)
+        }
         unsubscribe?.()
         unsubscribe = null
         stopStructure()
@@ -261,6 +285,69 @@ export function retryPendingRequests(runtime: ApplicationRuntime): void {
     }
 }
 
+function sameMultiGroups(a: readonly MultiGroup[], b: readonly MultiGroup[]): boolean {
+    if (a.length !== b.length) {
+        return false
+    }
+    for (let groupIndex = 0; groupIndex < a.length; groupIndex += 1) {
+        const left = a[groupIndex]
+        const right = b[groupIndex]
+        if (left === undefined || right === undefined || left.session !== right.session) {
+            return false
+        }
+        if (left.registrations.length !== right.registrations.length) {
+            return false
+        }
+        for (let regIndex = 0; regIndex < left.registrations.length; regIndex += 1) {
+            if (left.registrations[regIndex] !== right.registrations[regIndex]) {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+function getAttemptState(request: PendingRequest): InFlightAttempt {
+    let attempt = inFlight.get(request)
+    if (attempt === undefined) {
+        attempt = { id: 0, target: null }
+        inFlight.set(request, attempt)
+    }
+    return attempt
+}
+
+function resetAttempt(attempt: InFlightAttempt): void {
+    attempt.id += 1
+    attempt.target = null
+}
+
+function runAttempt<T>(
+    request: PendingRequest,
+    attempt: InFlightAttempt,
+    target: AttemptTarget,
+    promise: Promise<T>,
+    toValues: (value: T) => unknown[],
+): void {
+    attempt.id += 1
+    const attemptId = attempt.id
+    attempt.target = target
+    void promise.then(
+        (value) => {
+            if (request.settled || attempt.id !== attemptId) {
+                return
+            }
+            request.resolve(toValues(value))
+        },
+        (error: unknown) => {
+            if (request.settled || attempt.id !== attemptId) {
+                return
+            }
+            resetAttempt(attempt)
+            request.reject(error)
+        },
+    )
+}
+
 /**
  * Retry a single pending request.
  *
@@ -271,47 +358,83 @@ export function retryPendingRequest(runtime: ApplicationRuntime, request: Pendin
     if (request.settled) {
         return
     }
+    const attempt = getAttemptState(request)
     if (request.multi) {
         const location = locateMulti(runtime, request.host, request.token, request.origin)
         if (location.kind === 'local') {
-            void resolveMultiGroups(runtime, location.groups, request.direction).then(
-                (values) => request.resolve(values),
-                (error: unknown) => request.reject(error),
+            if (
+                attempt.target?.kind === 'local-multi' &&
+                sameMultiGroups(attempt.target.groups, location.groups)
+            ) {
+                return
+            }
+            runAttempt(
+                request,
+                attempt,
+                { kind: 'local-multi', groups: location.groups },
+                resolveMultiGroups(runtime, location.groups, request.direction),
+                (values) => values,
             )
             return
         }
         if (location.kind === 'foreign' || !runtime.ports.host.scope.authoritative) {
+            if (attempt.target?.kind === 'foreign') {
+                return
+            }
             const groups = dispatchMultiRequest(runtime, request.host, request.token)
             if (groups.length > 0) {
-                void settleInjectGroups(groups, request.direction).then(
-                    (settled) => request.resolve(settled),
-                    (error: unknown) => request.reject(error),
+                runAttempt(
+                    request,
+                    attempt,
+                    { kind: 'foreign' },
+                    settleInjectGroups(groups, request.direction),
+                    (settled) => settled,
                 )
+                return
             }
         }
+        resetAttempt(attempt)
         return
     }
     const location = locateSingle(runtime, request.host, request.token, request.origin)
     if (location.kind === 'local') {
-        void resolveProviderValue(
-            runtime,
-            location.session,
-            location.registration,
-        ).then(
-            (value) => request.resolve([value]),
-            (error: unknown) => request.reject(error),
+        if (
+            attempt.target?.kind === 'local-single' &&
+            attempt.target.session === location.session &&
+            attempt.target.registration === location.registration
+        ) {
+            return
+        }
+        runAttempt(
+            request,
+            attempt,
+            {
+                kind: 'local-single',
+                session: location.session,
+                registration: location.registration,
+            },
+            resolveProviderValue(runtime, location.session, location.registration),
+            (value) => [value],
         )
         return
     }
     if (location.kind === 'foreign' || !runtime.ports.host.scope.authoritative) {
+        if (attempt.target?.kind === 'foreign') {
+            return
+        }
         const values = dispatchRequest(runtime, request.host, request.token, false)
         if (values.length > 0) {
-            void Promise.resolve(values[0]).then(
-                (value) => request.resolve([value]),
-                (error: unknown) => request.reject(error),
+            runAttempt(
+                request,
+                attempt,
+                { kind: 'foreign' },
+                Promise.resolve(values[0]),
+                (value) => [value],
             )
+            return
         }
     }
+    resetAttempt(attempt)
 }
 
 function nearestSession(

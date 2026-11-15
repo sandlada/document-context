@@ -16,9 +16,11 @@ import { claimSingleton, isWinningSingleton } from '../scopes/lifecycle'
 import { retryPendingRequests, schedulePendingRetry } from '../pending'
 import {
     suspendSession,
+    findResumingSession,
     findSuspendedSession,
     findSuspendingSession,
     findUnconfirmedDisconnect,
+    isResuming,
     isSuspending,
     moveConnectedSession,
     resumeSession,
@@ -106,7 +108,7 @@ export function mountSession<S, TTarget = unknown>(
         occupying !== undefined &&
         occupying.token !== null &&
         occupying.token === token &&
-        (occupying.status === 'suspended' || isSuspending(occupying))
+        (occupying.status === 'suspended' || isSuspending(occupying) || isResuming(occupying))
     if ((occupying !== undefined && !restorable) || identityMismatch) {
         if (onConflict === 'throw') {
             throw new DocumentContextError(
@@ -159,6 +161,11 @@ export function mountSession<S, TTarget = unknown>(
         if (suspendingSession !== undefined) {
             resumeSession(runtime, suspendingSession, host)
             return suspendingSession as SessionRuntime<S>
+        }
+        const resumingSession = findResumingSession(runtime, token)
+        if (resumingSession !== undefined) {
+            resumeSession(runtime, resumingSession, host)
+            return resumingSession as SessionRuntime<S>
         }
         const unconfirmed = findUnconfirmedDisconnect(runtime, token)
         if (unconfirmed !== undefined) {

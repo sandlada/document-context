@@ -7,6 +7,7 @@
  */
 
 import type { SchedulerPort } from '../../domain/ports/scheduler'
+import { isShadowRoot } from './session-stream'
 
 export interface DomObserver {
     /**
@@ -33,8 +34,36 @@ interface Watched {
     connected: boolean
     ownerDocument: Document
     parent: ParentNode | null
+    roots: Set<Node>
     readonly listeners: Set<(connected: boolean, owner?: unknown) => void>
     readonly structureListeners: Set<() => void>
+}
+
+function collectRoots(element: Element): Node[] {
+    const roots: Node[] = []
+    const seen = new Set<Node>()
+    let current: Node | null = element
+    while (current !== null) {
+        const root = current.getRootNode()
+        if (isShadowRoot(root)) {
+            if (!seen.has(root)) {
+                seen.add(root)
+                roots.push(root)
+            }
+            current = root.host
+            continue
+        }
+        if (root.nodeType === 9 && !seen.has(root)) {
+            seen.add(root)
+            roots.push(root)
+        }
+        break
+    }
+    const ownerDoc = element.ownerDocument
+    if (ownerDoc && !seen.has(ownerDoc)) {
+        roots.push(ownerDoc)
+    }
+    return roots
 }
 
 /**
@@ -46,11 +75,11 @@ interface Watched {
  */
 export function createDomObserver(document: Document, scheduler: SchedulerPort): DomObserver {
     const watched = new Map<Element, Watched>()
-    const observers = new Map<Document, MutationObserver>()
+    const observers = new Map<Node, MutationObserver>()
     let scheduled = false
 
-    const ensureObserverFor = (doc: Document): void => {
-        if (!doc || observers.has(doc)) {
+    const ensureObserverFor = (root: Node): void => {
+        if (!root || observers.has(root)) {
             return
         }
         const observer = new MutationObserver(() => {
@@ -61,22 +90,31 @@ export function createDomObserver(document: Document, scheduler: SchedulerPort):
             scheduler.microtask(recheck)
         })
         try {
-            observer.observe(doc, { childList: true, subtree: true })
-            observers.set(doc, observer)
+            observer.observe(root, { childList: true, subtree: true })
+            observers.set(root, observer)
         } catch {
             // Some exotic documents might fail
         }
     }
 
-    const pruneObservers = (): void => {
-        const activeDocs = new Set<Document>([document])
-        for (const entry of watched.values()) {
-            activeDocs.add(entry.ownerDocument)
+    const ensureRootsFor = (roots: Iterable<Node>): void => {
+        for (const root of roots) {
+            ensureObserverFor(root)
         }
-        for (const [doc, obs] of [...observers.entries()]) {
-            if (!activeDocs.has(doc)) {
+    }
+
+    const pruneObservers = (): void => {
+        const activeRoots = new Set<Node>([document])
+        for (const entry of watched.values()) {
+            activeRoots.add(entry.ownerDocument)
+            for (const root of entry.roots) {
+                activeRoots.add(root)
+            }
+        }
+        for (const [root, obs] of [...observers.entries()]) {
+            if (!activeRoots.has(root)) {
                 obs.disconnect()
-                observers.delete(doc)
+                observers.delete(root)
             }
         }
     }
@@ -92,6 +130,11 @@ export function createDomObserver(document: Document, scheduler: SchedulerPort):
             entry.parent = parent
             if (docChanged) {
                 entry.ownerDocument = currentDoc
+            }
+            if (connected || element.getRootNode() !== element) {
+                entry.roots = new Set(collectRoots(element))
+                ensureRootsFor(entry.roots)
+            } else {
                 ensureObserverFor(currentDoc)
             }
             if (connected !== entry.connected || docChanged) {
@@ -130,15 +173,17 @@ export function createDomObserver(document: Document, scheduler: SchedulerPort):
     const ensure = (element: Element): Watched => {
         let entry = watched.get(element)
         if (entry === undefined) {
+            const roots = new Set(collectRoots(element))
             entry = {
                 connected: element.isConnected,
                 ownerDocument: element.ownerDocument,
                 parent: element.parentNode,
+                roots,
                 listeners: new Set(),
                 structureListeners: new Set(),
             }
             watched.set(element, entry)
-            ensureObserverFor(element.ownerDocument)
+            ensureRootsFor(roots)
         }
         return entry
     }

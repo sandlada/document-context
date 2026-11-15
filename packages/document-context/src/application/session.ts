@@ -6,7 +6,7 @@
  */
 
 import { DocumentContextError } from '../domain/model/errors'
-import type { Blueprint, ProviderRegistration } from '../domain/model/blueprint'
+import type { Blueprint, HookRegistration, ProviderRegistration } from '../domain/model/blueprint'
 import type { ProviderDeclaration } from '../domain/ports/scope-transport'
 import { sessionBrand, type Host, type Session } from '../domain/model/session'
 import type { DisposalReason, LifecycleEvent, SessionStatus } from '../domain/model/lifecycle'
@@ -85,7 +85,11 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
     private failReady: ((error: unknown) => void) | null = null
     private disposed = false
     private disconnected = false
-    private mountHooksRan = false
+    private readonly mountHooks: readonly HookRegistration[]
+    private mountHookIndex = 0
+    private inFlightMount: Promise<void> | null = null
+    private hasMountFailure = false
+    private mountFailureError: unknown = undefined
     private ttlCancel: (() => void) | null = null
     private detachConnectivity: (() => void) | null = null
     private detachRequestHandler: (() => void) | null = null
@@ -99,6 +103,7 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
     ) {
         this.runtime = runtime
         this.blueprint = blueprint
+        this.mountHooks = blueprint.hooks.filter((hook) => hook.type === 'mount')
         this.rawHost = rawHost
         this.tokenName = options.token
         this.suspensionTtlMs = options.suspensionTtlMs
@@ -224,56 +229,83 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
     }
 
     /**
-     * Run the `onMount` hooks once.
+     * Run the `onMount` hooks once during initial `starting` phase.
      *
-     * @returns A promise that settles when every hook settled.
+     * @returns A promise that settles when every hook settled or initialization left `starting`.
      */
     async runMountHooks(): Promise<void> {
-        if (this.mountHooksRan) {
-            return
+        const pending = this.stepMountHooks(true)
+        if (pending !== undefined) {
+            await pending
         }
-        this.mountHooksRan = true
-        await runHooks(this, 'mount')
     }
 
     /**
-     * Run skipped `onMount` hooks at most once.
+     * Run any skipped or in-flight `onMount` hooks at most once.
      *
-     * Synchronous hooks finish before this returns. A returned promise is awaited before the next
-     * hook starts, so the hooks stay in registration order. The resolved value is not a cleanup.
+     * Synchronous hooks finish before this returns. An already in-flight or newly started async
+     * hook is awaited before the next hook starts, keeping registration order.
      *
-     * @returns A promise when a hook returned one. `undefined` when every hook has already
-     * finished.
-     * @throws The synchronous error from a hook. The caller disposes the session without `active`.
+     * @returns A promise when a hook returned or is still awaiting one. `undefined` when every
+     * hook has already finished.
+     * @throws The synchronous or prior deferred error from a hook.
      */
     runMountHooksSync(): Promise<void> | undefined {
-        if (this.mountHooksRan) {
-            return undefined
-        }
-        this.mountHooksRan = true
-        const hooks = this.blueprint.hooks.filter((hook) => hook.type === 'mount')
-        const runFrom = (index: number): Promise<void> | undefined => {
-            for (let cursor = index; cursor < hooks.length; cursor += 1) {
-                if (this.isDisposed) {
-                    return undefined
-                }
-                const result = hooks[cursor]?.hook(this)
-                if (typeof result === 'function') {
-                    this.cleanups.push(result)
-                    continue
-                }
-                if (result instanceof Promise) {
-                    return result.then(() => (this.isDisposed ? undefined : runFrom(cursor + 1)))
-                }
-            }
-            return undefined
-        }
-        return runFrom(0)
+        return this.stepMountHooks(false)
     }
 
-    /** Whether the `onMount` hooks already ran. */
+    private stepMountHooks(onlyWhileStarting: boolean): Promise<void> | undefined {
+        if (this.hasMountFailure) {
+            throw this.mountFailureError
+        }
+        if (this.inFlightMount !== null) {
+            return this.inFlightMount.then(() => this.advanceMountHooks(onlyWhileStarting))
+        }
+        return this.advanceMountHooks(onlyWhileStarting)
+    }
+
+    private advanceMountHooks(onlyWhileStarting: boolean): Promise<void> | undefined {
+        while (this.mountHookIndex < this.mountHooks.length) {
+            if (this.isDisposed || (onlyWhileStarting && this.currentStatus !== 'starting')) {
+                return undefined
+            }
+            const registration = this.mountHooks[this.mountHookIndex]
+            this.mountHookIndex += 1
+            if (registration === undefined) {
+                continue
+            }
+            const result = registration.hook(this)
+            if (typeof result === 'function') {
+                this.cleanups.push(result)
+                continue
+            }
+            if (result instanceof Promise) {
+                const tracked: Promise<void> = result.then(
+                    () => {
+                        if (this.inFlightMount === tracked) {
+                            this.inFlightMount = null
+                        }
+                        return this.advanceMountHooks(onlyWhileStarting)
+                    },
+                    (error: unknown) => {
+                        this.hasMountFailure = true
+                        this.mountFailureError = error
+                        if (this.inFlightMount === tracked) {
+                            this.inFlightMount = null
+                        }
+                        throw error
+                    },
+                )
+                this.inFlightMount = tracked
+                return tracked
+            }
+        }
+        return undefined
+    }
+
+    /** Whether all `onMount` hooks have finished running. */
     get didRunMountHooks(): boolean {
-        return this.mountHooksRan
+        return this.mountHookIndex >= this.mountHooks.length && this.inFlightMount === null
     }
 
     /**
@@ -320,11 +352,14 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
      * Fail the session.
      *
      * @param error - The reason the initialization failed.
+     * @returns `true` if `ready` had not settled yet and received the failure, `false` otherwise.
      */
-    fail(error: unknown): void {
+    fail(error: unknown): boolean {
+        const hadPendingReady = this.failReady !== null
         this.failReady?.(error)
         this.failReady = null
         this.settleReady = null
+        return hadPendingReady
     }
 
     /**

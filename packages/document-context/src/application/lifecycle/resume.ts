@@ -6,6 +6,7 @@
  * connected host and resume.
  */
 
+import { DocumentContextError } from '../../domain/model/errors'
 import type { Host } from '../../domain/model/session'
 import type { ApplicationRuntime } from '../context'
 import type { SessionRuntime } from '../session'
@@ -71,7 +72,7 @@ export function suspendSession(runtime: ApplicationRuntime, session: SessionRunt
         session.dispose('disconnect')
         return
     }
-    if (suspending.has(session)) {
+    if (suspending.has(session) || resuming.has(session)) {
         return
     }
     const token = session.token
@@ -137,6 +138,46 @@ interface SuspendGate {
 /** In-flight suspend transitions that a keyed resume may still claim. */
 const suspendGates = new WeakMap<SessionRuntime<any>, SuspendGate>()
 
+interface ResumeState {
+    /** Monotonic token identifying the latest resume attempt for a session. */
+    readonly nonce: number
+    /** Settled promise of any in-flight `onResume` hooks from this resume attempt. */
+    promise: Promise<void> | undefined
+}
+
+/** Sessions whose resume hooks (`onMount` continuation / `onResume`) have not settled yet. */
+const resuming = new WeakMap<SessionRuntime<any>, ResumeState>()
+let resumeSerial = 0
+
+/**
+ * Whether a resume transition is still awaiting its deferred `onMount` or async `onResume` hooks.
+ *
+ * @param session - The session to test.
+ * @returns `true` when the resume transition is still in flight.
+ */
+export function isResuming(session: SessionRuntime<any>): boolean {
+    return resuming.has(session)
+}
+
+/**
+ * The session whose resume hooks are still running for a token.
+ *
+ * @param runtime - The application runtime.
+ * @param token - The keyed identity.
+ * @returns The session, or `undefined`.
+ */
+export function findResumingSession(
+    runtime: ApplicationRuntime,
+    token: string,
+): SessionRuntime<any> | undefined {
+    for (const session of runtime.sessions.values()) {
+        if (session.token === token && resuming.has(session)) {
+            return session
+        }
+    }
+    return undefined
+}
+
 /**
  * Whether a confirmed disconnect is still waiting for `onSuspend` promises.
  *
@@ -182,6 +223,9 @@ export function findUnconfirmedDisconnect(
 ): SessionRuntime<any> | undefined {
     for (const session of runtime.sessions.values()) {
         if (session.token !== token) {
+            continue
+        }
+        if (suspending.has(session) || resuming.has(session)) {
             continue
         }
         if (session.status !== 'active' && session.status !== 'starting') {
@@ -278,14 +322,51 @@ export function resumeSession(
     if (gate !== undefined) {
         gate.resumed = true
     }
+    const priorResume = resuming.get(session)?.promise
+    resumeSerial += 1
+    const nonce = resumeSerial
+    const state: ResumeState = { nonce, promise: priorResume }
+    resuming.set(session, state)
     const continueResume = (): void => {
-        resumeAfterRebind(runtime, session)
+        if (session.isDisposed || resuming.get(session)?.nonce !== nonce) {
+            return
+        }
+        resumeAfterRebind(runtime, session, nonce, state)
     }
     if (gate !== undefined) {
-        void gate.promise.then(continueResume, continueResume)
+        const afterGate =
+            priorResume === undefined
+                ? gate.promise
+                : Promise.all([gate.promise, priorResume]).then(() => undefined, () => undefined)
+        void afterGate.then(continueResume, continueResume)
+        return
+    }
+    if (priorResume !== undefined) {
+        void priorResume.then(continueResume, continueResume)
         return
     }
     continueResume()
+}
+
+function failDeferredMount(
+    session: SessionRuntime<any>,
+    error: unknown,
+    nonce: number,
+): void {
+    if (resuming.get(session)?.nonce === nonce) {
+        resuming.delete(session)
+    }
+    if (session.isDisposed) {
+        return
+    }
+    if (!session.fail(error)) {
+        session.reportError(
+            new DocumentContextError('HOOK_ERROR', 'Hook failed.', {
+                details: { cause: error },
+            }),
+        )
+    }
+    session.dispose('explicit')
 }
 
 /**
@@ -293,29 +374,46 @@ export function resumeSession(
  *
  * @param runtime - The application runtime.
  * @param session - The session being resumed.
+ * @param nonce - The monotonic resume token guarding against superseded resumptions.
+ * @param state - The current resume state record.
  */
-function resumeAfterRebind(runtime: ApplicationRuntime, session: SessionRuntime<any>): void {
+function resumeAfterRebind(
+    runtime: ApplicationRuntime,
+    session: SessionRuntime<any>,
+    nonce: number,
+    state: ResumeState,
+): void {
+    const isCurrent = (): boolean => !session.isDisposed && resuming.get(session)?.nonce === nonce
+    const finishResuming = (): void => {
+        if (resuming.get(session)?.nonce === nonce) {
+            resuming.delete(session)
+        }
+    }
     let pending: Promise<void> | undefined
     try {
         pending = session.runMountHooksSync()
     } catch (error) {
-        session.fail(error)
-        session.dispose('explicit')
+        failDeferredMount(session, error, nonce)
         return
     }
     const finish = (): void => {
-        if (session.isDisposed) {
+        if (!isCurrent()) {
             return
         }
         if (!runtime.ports.host.connectivity.isConnected(session.adapterHost)) {
+            finishResuming()
             staySuspended(runtime, session)
             return
         }
         const resumePending = settleHooks(session, 'resume')
+        if (resumePending !== undefined) {
+            state.promise = resumePending
+        }
         const activate = (): void => {
-            if (session.isDisposed) {
+            if (!isCurrent()) {
                 return
             }
+            finishResuming()
             if (!runtime.ports.host.connectivity.isConnected(session.adapterHost)) {
                 staySuspended(runtime, session)
                 return
@@ -333,8 +431,9 @@ function resumeAfterRebind(runtime: ApplicationRuntime, session: SessionRuntime<
         return
     }
     void pending.then(finish, (error: unknown) => {
-        session.fail(error)
-        session.dispose('explicit')
+        if (isCurrent()) {
+            failDeferredMount(session, error, nonce)
+        }
     })
 }
 

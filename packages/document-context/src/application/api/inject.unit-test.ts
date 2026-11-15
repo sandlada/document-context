@@ -498,4 +498,90 @@ describe('inject', () => {
         await adapter.clock.flushMicrotasks()
         await expect(pending).resolves.toBe('dark')
     })
+
+    it('[PERF/RACE] 等待中的元素 inject 在非同步 transient 工廠解析期間不重複呼叫工廠', async () => {
+        const { app, adapter } = createTestApplication()
+        const host = adapter.createHost()
+        const unrelated = adapter.createHost()
+        let calls = 0
+        let releaseFactory: () => void = () => undefined
+        const gate = new Promise<void>((resolve) => {
+            releaseFactory = resolve
+        })
+
+        const pending = app.inject(themeToken)(host)
+        const provider = app.mount(
+            pipe(
+                createContext({}),
+                provide(
+                    themeToken,
+                    async () => {
+                        calls += 1
+                        await gate
+                        return `v-${calls}`
+                    },
+                    { lifecycle: 'transient' },
+                ),
+            ),
+        )(host)
+        await provider.ready
+        await adapter.clock.flushMicrotasks()
+        expect(calls).toBe(1)
+
+        // 另一不相關宿主掛載會再次排程 pending 重試，不應重跑已在途中的 transient 工廠
+        const other = app.mount(createContext({}))(unrelated)
+        await other.ready
+        await adapter.clock.flushMicrotasks()
+        expect(calls).toBe(1)
+
+        releaseFactory()
+        await expect(pending).resolves.toBe('v-1')
+        expect(calls).toBe(1)
+    })
+
+    it('[RACE] 更近的非同步提供者後來掛載時取代舊在途嘗試，且舊嘗試拒絕不誤殺請求', async () => {
+        const { app, adapter } = createTestApplication()
+        const outer = adapter.createHost()
+        const inner = adapter.createHost()
+        const leaf = adapter.createHost()
+        inner.setParent(outer)
+        leaf.setParent(inner)
+
+        let rejectOuter: (reason?: unknown) => void = () => undefined
+        const outerGate = new Promise<string>((_, reject) => {
+            rejectOuter = reject
+        })
+        let resolveInner: (value: string) => void = () => undefined
+        const innerGate = new Promise<string>((resolve) => {
+            resolveInner = resolve
+        })
+
+        const pending = app.inject(themeToken)(leaf)
+
+        const outerSession = app.mount(
+            pipe(
+                createContext({}),
+                provide(themeToken, () => outerGate),
+            ),
+        )(outer)
+        await outerSession.ready
+        await adapter.clock.flushMicrotasks()
+
+        const innerSession = app.mount(
+            pipe(
+                createContext({}),
+                provide(themeToken, () => innerGate),
+            ),
+        )(inner)
+        await innerSession.ready
+        await adapter.clock.flushMicrotasks()
+
+        // 外層較遠的舊嘗試先 reject，不應拒絕已改由 inner 解析中的請求
+        rejectOuter(new Error('stale outer error'))
+        await Promise.resolve()
+        await Promise.resolve()
+
+        resolveInner('inner')
+        await expect(pending).resolves.toBe('inner')
+    })
 })

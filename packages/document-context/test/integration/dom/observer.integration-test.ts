@@ -80,4 +80,56 @@ describe('dom observer', () => {
         expect(states).toEqual([])
         observer.release()
     })
+
+    it('[DOM] closed ShadowRoot 內的元素被移除時回報斷線（即使宿主仍在文件內）', async () => {
+        const clock = createFakeClock()
+        const observer = createDomObserver(document, clock)
+        const shadowHost = element('div')
+        const shadow = shadowHost.attachShadow({ mode: 'closed' })
+        const inner = document.createElement('span')
+        shadow.appendChild(inner)
+
+        const states: boolean[] = []
+        observer.observe(inner, (connected) => {
+            states.push(connected)
+        })
+
+        inner.remove()
+        await flushRealMicrotasks()
+        await clock.flushMicrotasks()
+
+        expect(states).toEqual([false])
+        observer.release()
+    })
+
+    it('[DOM] open ShadowRoot 內的元素搬家不觸發斷線並通知結構變更', async () => {
+        const clock = createFakeClock()
+        const observer = createDomObserver(document, clock)
+        const shadowHost = element('div')
+        const shadow = shadowHost.attachShadow({ mode: 'open' })
+        const boxA = document.createElement('div')
+        const boxB = document.createElement('div')
+        const inner = document.createElement('span')
+        boxA.appendChild(inner)
+        shadow.appendChild(boxA)
+        shadow.appendChild(boxB)
+
+        const states: boolean[] = []
+        let moves = 0
+        observer.observe(inner, (connected) => {
+            states.push(connected)
+        })
+        observer.observeStructure(inner, () => {
+            moves += 1
+        })
+
+        boxA.removeChild(inner)
+        boxB.appendChild(inner)
+        await flushRealMicrotasks()
+        await clock.flushMicrotasks()
+
+        expect(states).toEqual([])
+        expect(moves).toBe(1)
+        observer.release()
+    })
 })

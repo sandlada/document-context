@@ -250,4 +250,43 @@ describe('injectAll', () => {
 
         await expect(pending).rejects.toBe('boom')
     })
+
+    it('[PERF/RACE] 等待中的元素 injectAll 在非同步 transient 工廠解析期間不重複呼叫工廠', async () => {
+        const { app, adapter } = createTestApplication()
+        const host = adapter.createHost()
+        const unrelated = adapter.createHost()
+        let calls = 0
+        let releaseFactory: () => void = () => undefined
+        const gate = new Promise<void>((resolve) => {
+            releaseFactory = resolve
+        })
+
+        const pending = app.injectAll(pluginToken)(host)
+        const provider = app.mount(
+            pipe(
+                createContext({}),
+                provide(
+                    pluginToken,
+                    async () => {
+                        calls += 1
+                        await gate
+                        return `plugin-${calls}`
+                    },
+                    { multi: true, lifecycle: 'transient' },
+                ),
+            ),
+        )(host)
+        await provider.ready
+        await adapter.clock.flushMicrotasks()
+        expect(calls).toBe(1)
+
+        const other = app.mount(createContext({}))(unrelated)
+        await other.ready
+        await adapter.clock.flushMicrotasks()
+        expect(calls).toBe(1)
+
+        releaseFactory()
+        await expect(pending).resolves.toEqual(['plugin-1'])
+        expect(calls).toBe(1)
+    })
 })

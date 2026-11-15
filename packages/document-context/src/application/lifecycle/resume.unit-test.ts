@@ -759,9 +759,155 @@ describe('resume', () => {
         const second = adapter.createHost()
         const moved = app.mount(blueprint, { token: 'app:clear-flag' })(second)
         expect(moved).toBe(session)
-        expect(session.status).toBe('active')
+        expect(session.status).toBe('suspended')
 
         release()
+        for (let step = 0; step < 6; step += 1) {
+            await Promise.resolve()
+        }
+        expect(session.status).toBe('active')
         expect(app.read((state: CounterState) => state.count)(session)).toBe(1)
+    })
+
+    it('[LC #2] 初始化期非同步 onMount 尚未完成時掛起並恢復，須等待全部 onMount 完成後才 onResume 與進入 active', async () => {
+        const { app, adapter } = createTestApplication()
+        const order: string[] = []
+        let releaseFirstMount: () => void = () => undefined
+        const mountGate = new Promise<void>((resolve) => {
+            releaseFirstMount = resolve
+        })
+        let firstMountCalls = 0
+        const blueprint = pipe(
+            createContext({ count: 1 }),
+            onMount(() => {
+                firstMountCalls += 1
+                order.push('mount-1-start')
+                return mountGate.then(() => {
+                    order.push('mount-1-end')
+                })
+            }),
+            onMount(() => {
+                order.push('mount-2')
+            }),
+            onResume(() => {
+                order.push('resume')
+            }),
+        )
+
+        const first = adapter.createHost()
+        const session = app.mount(blueprint, { token: 'app:partial-mount' })(first)
+        await Promise.resolve()
+        await Promise.resolve()
+        expect(order).toEqual(['mount-1-start'])
+
+        adapter.setConnected(first, false)
+        await adapter.clock.flushMicrotasks()
+        expect(session.status).toBe('suspended')
+        await session.ready
+
+        const second = adapter.createHost()
+        const resumed = app.mount(blueprint, { token: 'app:partial-mount' })(second)
+        expect(resumed).toBe(session)
+        await Promise.resolve()
+        await Promise.resolve()
+
+        expect(firstMountCalls).toBe(1)
+        expect(session.status).toBe('suspended')
+        expect(order).toEqual(['mount-1-start'])
+
+        releaseFirstMount()
+        for (let step = 0; step < 8; step += 1) {
+            await Promise.resolve()
+        }
+
+        expect(order).toEqual(['mount-1-start', 'mount-1-end', 'mount-2', 'resume'])
+        expect(session.status).toBe('active')
+    })
+
+    it('[LC #9] 初始化期掛起後恢復補跑 onMount 失敗時，錯誤會送往 errors$ 而非靜默遺失', async () => {
+        const { app, adapter } = createTestApplication()
+        const blueprint = pipe(
+            createContext({ count: 0 }),
+            onMount(() => Promise.reject(new Error('deferred mount boom'))),
+        )
+        const first = adapter.createHost()
+        const session = app.mount(blueprint, { token: 'app:deferred-mount-err' })(first)
+        const recorded: string[] = []
+        session.errors$.subscribe((err) => {
+            recorded.push(err.code)
+        })
+
+        adapter.setConnected(first, false)
+        await adapter.clock.flushMicrotasks()
+        await session.ready
+
+        app.mount(blueprint, { token: 'app:deferred-mount-err' })(adapter.createHost())
+        for (let step = 0; step < 6; step += 1) {
+            await Promise.resolve()
+        }
+
+        expect(session.status).toBe('disposed')
+        expect(recorded).toEqual(['HOOK_ERROR'])
+    })
+
+    it('[LC #5] 非同步 onResume 期間新宿主斷線，不重跑 onSuspend 且可再次恢復', async () => {
+        const { app, adapter } = createTestApplication()
+        let releaseSuspend: () => void = () => undefined
+        const suspendGate = new Promise<void>((resolve) => {
+            releaseSuspend = resolve
+        })
+        let releaseResume: () => void = () => undefined
+        const resumeGate = new Promise<void>((resolve) => {
+            releaseResume = resolve
+        })
+        let suspends = 0
+        let resumes = 0
+        const blueprint = pipe(
+            createContext({ count: 1 }),
+            onSuspend(() => {
+                suspends += 1
+                return suspendGate
+            }),
+            onResume(() => {
+                resumes += 1
+                return resumeGate
+            }),
+        )
+
+        const first = adapter.createHost()
+        const session = app.mount(blueprint, { token: 'app:resume-async-disconnect' })(first)
+        await session.ready
+
+        adapter.setConnected(first, false)
+        await adapter.clock.flushMicrotasks()
+        expect(suspends).toBe(1)
+
+        const second = adapter.createHost()
+        app.mount(blueprint, { token: 'app:resume-async-disconnect' })(second)
+        releaseSuspend()
+        for (let step = 0; step < 6; step += 1) {
+            await Promise.resolve()
+        }
+        expect(resumes).toBe(1)
+
+        // onResume 仍在進行中時新宿主斷線：不應二次呼叫 onSuspend，也不應進入 active
+        adapter.setConnected(second, false)
+        await adapter.clock.flushMicrotasks()
+        expect(suspends).toBe(1)
+
+        releaseResume()
+        for (let step = 0; step < 6; step += 1) {
+            await Promise.resolve()
+        }
+        expect(session.status).toBe('suspended')
+        expect(suspends).toBe(1)
+
+        const third = adapter.createHost()
+        app.mount(blueprint, { token: 'app:resume-async-disconnect' })(third)
+        for (let step = 0; step < 6; step += 1) {
+            await Promise.resolve()
+        }
+        expect(session.status).toBe('active')
+        expect(suspends).toBe(1)
     })
 })
