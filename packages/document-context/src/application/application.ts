@@ -1,9 +1,10 @@
 /**
  * The composition root.
  *
- * `createApplication` wires a set of ports into an application: the Phase 2 verbs and the session
- * index all live on the same runtime shell. Nothing is stored at module level — the application
- * instance is the isolation boundary.
+ * An `Application` wires ports into one runtime shell: session index, keyed stash, singleton slots,
+ * pending injections, and every Phase 2 verb. **Isolation boundary** — no mutable session state at
+ * module scope. Verbs on a {@link Session} must use the same instance that mounted it
+ * (`FOREIGN_SESSION` otherwise). {@link Application.release} is idempotent and disposes all sessions.
  */
 
 import type { Observable, Subscription } from 'rxjs'
@@ -40,13 +41,18 @@ import { scheduleRecheck } from './scheduling'
 import { handleConfirmedDisconnect } from './lifecycle/disconnect'
 import { schedulePendingRetry } from './pending'
 
-/** The configuration of {@link Application.attach}. */
+/**
+ * User-side connectivity callbacks for {@link Application.attach}.
+ *
+ * Forwards facts the connectivity port already observes — does not replace the port. In-document
+ * reparenting changes nearest session via `session$` without firing connect/disconnect here.
+ */
 export interface AttachConfig<TOwner = any> {
-    /** Called when the host becomes connected. */
+    /** Host became connected (not fired for in-document reparenting). */
     readonly onConnect?: () => void
-    /** Called when the host becomes disconnected. */
+    /** Host became disconnected. */
     readonly onDisconnect?: () => void
-    /** Called when the host node is adopted into another document or owner. */
+    /** Host adopted into another document / owner while staying connected. */
     readonly onAdopt?: (owner: TOwner) => void
 }
 
@@ -57,30 +63,35 @@ export interface AttachHandle {
 }
 
 /**
- * A wired application: every Phase 2 verb bound to one runtime shell.
+ * A wired application: Phase 2 verbs bound to one runtime shell (`verb(config)(target)`).
  */
 export interface Application<THost extends Host = Host, TTarget = unknown> {
-    /** The ports this application was built with. */
+    /** Ports this instance was built with (host adapter + optional SSR). */
     readonly ports: ApplicationPorts
-    /** The application level limits. */
+    /** Caps such as {@link ApplicationLimits.maxPendingInjections}. */
     readonly limits: ApplicationLimits
     /**
-     * Mount a blueprint on a host.
+     * Mount a blueprint. Returns the session **synchronously**; use {@link Session.ready} for init.
+     *
+     * Browser targets must be connected or `UNCONNECTED_HOST` is thrown. See {@link MountOptions}.
      *
      * @param blueprint - The blueprint to mount.
-     * @param options - The mount options.
-     * @returns A function that takes the mount target and returns the session.
+     * @param options - Keyed identity, TTL, conflict handling, starting abort.
+     * @returns `(target) => session`.
      */
     mount<S>(
         blueprint: Blueprint<S>,
         options?: MountOptions,
     ): (target: TTarget) => Session<S, THost>
     /**
-     * Resolve a single dependency.
+     * Resolve one dependency (**nearest-wins**, single-value pool only; ignores `multi: true`).
      *
-     * @param token - The token to resolve.
-     * @param options - The injection options.
-     * @returns A function that takes the injection target.
+     * Element targets wait by default; session targets reject unless `wait: true`. No `signal` /
+     * `timeoutMs`. Disposed session → `DISPOSED_SESSION`.
+     *
+     * @param token - Token or `namespace:name` string.
+     * @param options - {@link InjectOptions}.
+     * @returns `(target) => Promise<T>`.
      */
     inject<T>(token: TokenLike<T>, options?: InjectOptions): (target: LateTarget<TTarget>) => Promise<T>
     /**
@@ -103,11 +114,12 @@ export interface Application<THost extends Host = Host, TTarget = unknown> {
      */
     inject<T>(token: string, options?: InjectOptions): (target: LateTarget<TTarget>) => Promise<T>
     /**
-     * Resolve a single dependency as a stream.
+     * Same resolution as {@link inject}, as a cold stream: one `next`, then `complete`. Unsubscribe
+     * cancels (not an error).
      *
-     * @param token - The token to resolve.
-     * @param options - The injection options.
-     * @returns A function that takes the injection target.
+     * @param token - Token or string.
+     * @param options - {@link InjectOptions}.
+     * @returns `(target) => Observable<T>`.
      */
     inject$<T>(token: TokenLike<T>, options?: InjectOptions): (target: LateTarget<TTarget>) => Observable<T>
     /**
@@ -130,11 +142,11 @@ export interface Application<THost extends Host = Host, TTarget = unknown> {
      */
     inject$<T>(token: string, options?: InjectOptions): (target: LateTarget<TTarget>) => Observable<T>
     /**
-     * Collect every multi-value provider of a token.
+     * Collect every `multi: true` provider along the scope chain (never used by single-value `inject`).
      *
-     * @param token - The token to collect.
-     * @param options - The injection options.
-     * @returns A function that takes the injection target.
+     * @param token - Token or string.
+     * @param options - {@link InjectAllOptions} including `direction`.
+     * @returns `(target) => Promise<T[]>`.
      */
     injectAll<T>(
         token: TokenLike<T>,
@@ -160,11 +172,11 @@ export interface Application<THost extends Host = Host, TTarget = unknown> {
      */
     injectAll<T>(token: string, options?: InjectAllOptions): (target: LateTarget<TTarget>) => Promise<T[]>
     /**
-     * Collect every multi-value provider of a token as a stream.
+     * Same as {@link injectAll} as a cold one-shot stream. Unsubscribe cancels.
      *
-     * @param token - The token to collect.
-     * @param options - The injection options.
-     * @returns A function that takes the injection target.
+     * @param token - Token or string.
+     * @param options - {@link InjectAllOptions}.
+     * @returns `(target) => Observable<T[]>`.
      */
     injectAll$<T>(
         token: TokenLike<T>,
@@ -193,61 +205,64 @@ export interface Application<THost extends Host = Host, TTarget = unknown> {
         options?: InjectAllOptions,
     ): (target: LateTarget<TTarget>) => Observable<T[]>
     /**
-     * Read the current snapshot of a session.
+     * Synchronous projection of the current snapshot (not live). Last snapshot when `disposed`.
      *
-     * The state type cannot be inferred from the selector alone; annotate the callback parameter
-     * (or pass the type argument) when the shape is not obvious.
+     * Annotate the selector parameter when `S` is not obvious — it is not inferred from the callback.
      *
-     * @param selector - The projection applied to the snapshot.
-     * @returns A function that takes the session.
+     * @param selector - `(state) => projection`.
+     * @returns `(session) => R`.
      */
     read<S = any, R = any>(selector: (state: S) => R): (session: Session<S, any>) => R
     /**
-     * Replace the state of a session.
+     * Replace the whole snapshot synchronously. Keys omitted in the return value are removed.
      *
-     * The state type cannot be inferred from the updater alone; annotate the callback parameter
-     * (or pass the type argument) when the shape is not obvious.
+     * Updater must not return a Promise. Throws leave state unchanged; `disposed` → `false`.
      *
-     * @param updater - The next snapshot, or a synchronous function that returns it.
-     * @returns A function that takes the session.
+     * @param updater - Next snapshot or synchronous `(state) => snapshot`.
+     * @returns `(session) => boolean` — `false` when already disposed.
      */
     update<S = any>(updater: StateUpdate<S>): (session: Session<S, any>) => boolean
     /**
-     * Observe the state of a session.
+     * Subscribe to hot {@link Session.state$}. Ends when the session disposes.
      *
-     * @param listener - The listener.
-     * @returns A function that takes the session.
+     * @param listener - Called for each snapshot (including the first).
+     * @returns `(session) => Subscription`.
      */
     subscribe$<S>(listener: (state: S) => void): (session: Session<S, any>) => Subscription
     /**
-     * The nearest session of an element.
+     * Nearest **active**, connected session along the composed ancestor chain, or `null`.
      *
-     * @param target - The element.
-     * @returns The session, or `null`.
+     * Hidden while `starting`. Same object reference after keyed resume (`===` stable).
+     *
+     * @param target - Element (or adapter target).
+     * @returns Session or `null`.
      */
     sessionAt(target: TTarget): Session<any, THost> | null
     /**
-     * Track the nearest session of an element.
+     * Cold stream of the nearest active session (emit on subscribe + on changes). Follows in-document
+     * moves without treating them as disconnect.
      *
-     * @param target - The element.
-     * @returns The observable.
+     * @param target - Element (or adapter target).
+     * @returns Observable of session or `null`.
      */
     session$(target: TTarget): Observable<Session<any, THost> | null>
     /**
-     * Dispose a session.
+     * Destroy a session synchronously. Further `update` returns `false`; `inject` rejects.
      *
-     * @param session - The session.
+     * @param session - Must belong to this application.
      */
     dispose(session: Session<any, any>): void
     /**
-     * Forward connectivity facts of an existing session.
+     * Attach user callbacks to connectivity facts for an existing session ({@link AttachConfig}).
      *
-     * @param config - The callbacks.
-     * @returns A function that takes the session.
+     * @param config - Connect / disconnect / adopt hooks.
+     * @returns `(session) => handle` with `detach()`.
      */
     attach(config: AttachConfig): (session: Session<any, any>) => AttachHandle
     /**
-     * Release the application. Idempotent.
+     * Tear down this application: dispose all sessions, clear pending injections, detach transport.
+     *
+     * Idempotent. Required at end of SSR request handling after `dispose(session)`.
      */
     release(): void
 }
@@ -470,7 +485,10 @@ class ApplicationImpl<THost extends Host, TTarget> implements Application<THost,
 }
 
 /**
- * Wire a set of ports into an application.
+ * Wire ports into an isolated application (zero DOM unless the host adapter touches it).
+ *
+ * Prefer `@sandlada/document-context/infrastructure/dom` or `.../ssr` factories, or the root entry
+ * {@link createApplication} for a pre-wired browser stack.
  *
  * @example
  * ```ts

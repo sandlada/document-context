@@ -1,8 +1,12 @@
 /**
- * `sessionAt` / `session$` — track the nearest session of an element.
+ * `sessionAt` / `session$` — nearest session lookup (internal).
  *
- * Only `active` sessions whose host is still connected are visible. A resumed session is delivered
- * as the very same object, so `===` comparisons stay valid.
+ * Only `active` + connected hosts. Not visible during `starting`. `session$` is cold (RX #8): emits
+ * current match on subscribe, follows reparenting inside the document without treating it as
+ * disconnect.
+ *
+ * @see Application.sessionAt
+ * @see Application.session$
  */
 
 import { Observable } from 'rxjs'
@@ -10,13 +14,7 @@ import type { Session } from '../../domain/model/session'
 import type { ApplicationRuntime } from '../context'
 import { chainFrom } from '../resolver'
 
-/**
- * The nearest session of an element.
- *
- * @param runtime - The application runtime.
- * @param target - The element.
- * @returns The session, or `null` when no active session covers the element.
- */
+/** @see Application.sessionAt */
 export function sessionAt(
     runtime: ApplicationRuntime,
     target: unknown,
@@ -38,13 +36,7 @@ export function sessionAt(
     return null
 }
 
-/**
- * Track the nearest session of an element.
- *
- * @param runtime - The application runtime.
- * @param target - The element.
- * @returns The observable.
- */
+/** @see Application.session$ */
 export function sessionStream(
     runtime: ApplicationRuntime,
     target: unknown,

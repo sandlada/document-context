@@ -13,7 +13,11 @@ import type { Host } from '../../domain/model/session'
 import type { ApplicationLimits, ApplicationPorts } from '../context'
 import { DEFAULT_LIMITS } from '../context'
 
-/** The options of `createApplication`. */
+/**
+ * Options for {@link createApplication} (`@sandlada/document-context/application`).
+ *
+ * Requires a complete {@link HostAdapter}; optional {@link SsrPort} enables server placeholder hosts.
+ */
 export interface ApplicationOptions<
     THost extends Host = Host,
     TTarget = unknown,

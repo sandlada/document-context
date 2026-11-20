@@ -1,9 +1,9 @@
 /**
  * SSR port.
  *
- * The server placeholder host has the smallest possible capability surface: no parent chain, no
- * events, no native object. Every request creates its own placeholder and its own application, so
- * singletons never outlive a request.
+ * Placeholder hosts are **always connected** for lifecycle purposes: no suspend/resume, no
+ * `context-request` bus. Request end → `dispose(session)` → `Application.release()`. One
+ * `createApplication` per HTTP request so singletons never leak across requests.
  */
 
 import type { ServerHost } from '../model/session'

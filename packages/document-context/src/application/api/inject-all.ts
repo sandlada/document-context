@@ -1,8 +1,10 @@
 /**
- * `injectAll` / `injectAll$` — collect every multi-value provider of a token.
+ * `injectAll` / `injectAll$` — collect multi-value providers (internal).
  *
- * Only registrations declared with `multi: true` are collected. A single-value injection stays
- * nearest-wins, even when multi registrations exist.
+ * Only `multi: true` registrations. Default order: `from-bottom-to-top` (nearest first).
+ *
+ * @see Application.injectAll
+ * @see Application.injectAll$
  */
 
 import { Observable } from 'rxjs'
@@ -18,11 +20,16 @@ import { resolveCapturedMultiGroups } from '../multi-resolve'
 import { collectInterleavedMultiGroups } from '../resolver'
 import { completeOnUnsubscribe } from './complete-on-unsubscribe'
 
-/** Options of a multi-value injection. */
+/** Options for `injectAll` / `injectAll$`. */
 export interface InjectAllOptions {
-    /** Whether the injection waits for a provider that may appear later. */
+    /** Same wait semantics as {@link InjectOptions.wait}. */
     readonly wait?: boolean
-    /** The order of the results along the scope chain. Defaults to `from-bottom-to-top`. */
+    /**
+     * Scope-chain ordering for collected values.
+     *
+     * - `from-bottom-to-top` (default) — nearest → farthest.
+     * - `from-top-to-bottom` — farthest → nearest.
+     */
     readonly direction?: InjectDirection
 }
 
@@ -130,15 +137,7 @@ export function beginInjectAll<TTarget = unknown>(
     }
 }
 
-/**
- * Collect every multi-value provider of a token.
- *
- * @param runtime - The application runtime.
- * @param token - The token to collect.
- * @param options - The injection options.
- * @param target - The injection target.
- * @returns A promise with the collected values.
- */
+/** @see Application.injectAll */
 export function injectAllTokens<T, TTarget = unknown>(
     runtime: ApplicationRuntime,
     token: TokenLike<T>,
@@ -149,16 +148,10 @@ export function injectAllTokens<T, TTarget = unknown>(
 }
 
 /**
- * Collect every multi-value provider of a token as a stream.
+ * @see Application.injectAll$
  *
- * The stream emits once and completes. On a session target an empty collection completes
- * immediately; on an element target an empty collection never concludes.
- *
- * @param runtime - The application runtime.
- * @param token - The token to collect.
- * @param options - The injection options.
- * @param target - The injection target.
- * @returns The observable.
+ * Emits once then completes when at least one multi provider exists (session targets may complete
+ * empty). Element targets with `wait` default may stay pending until providers appear.
  */
 export function injectAllTokens$<T, TTarget = unknown>(
     runtime: ApplicationRuntime,

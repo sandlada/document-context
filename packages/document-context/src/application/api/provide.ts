@@ -1,9 +1,14 @@
 /**
  * `provide` — the blueprint operator that registers a dependency.
  *
- * The operator is pure: it returns a new blueprint and never runs the factory or touches the DOM.
+ * Pure Phase 1: returns a new blueprint and never runs the factory or touches the DOM.
+ *
+ * **Single-value vs multi pools.** Registrations with `multi: false` (default) participate in
+ * nearest-wins single-value `inject`. Registrations with `multi: true` are collected only by
+ * `injectAll` / `injectAll$`; single-value `inject` never resolves them.
+ *
  * A later single-value registration of the same token replaces earlier single-value registrations.
- * `multi: true` registrations accumulate.
+ * `multi: true` registrations accumulate in declaration order.
  */
 
 import type {
@@ -21,15 +26,29 @@ export interface ProvideOptions {
      * Caching behaviour of the provided value.
      *
      * - `scoped` (default): one instance per session.
-     * - `singleton`: one instance per application; the first registration wins.
-     * - `transient` / `prototype`: a new instance on every injection.
+     * - `singleton`: one instance per `Application`; the first registration wins. A duplicate
+     *   registration emits `SINGLETON_CONFLICT` on `errors$` (non-fatal).
+     * - `transient` / `prototype`: a new instance on every injection (same semantics).
      */
     readonly lifecycle?: ProviderLifecycle
-    /** Run the factory during initialization instead of on the first injection. */
+    /**
+     * Run the factory during initialization instead of on the first injection.
+     *
+     * Factory failure during init rejects `ready` and disposes the session.
+     */
     readonly eager?: boolean
-    /** Make the registration collectable by `injectAll` / `injectAll$`. */
+    /**
+     * Route this registration into the multi-value pool for `injectAll` / `injectAll$` only.
+     *
+     * Does not change single-value `inject` resolution.
+     */
     readonly multi?: boolean
-    /** Tokens that are created before this factory runs. */
+    /**
+     * Tokens created before this factory runs.
+     *
+     * May list public or private tokens. Unresolvable `uses` entries make `ready` reject with
+     * `UNKNOWN_SERVICE`.
+     */
     readonly uses?: readonly TokenLike<any>[]
 }
 

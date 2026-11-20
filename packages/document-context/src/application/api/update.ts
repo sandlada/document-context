@@ -1,8 +1,11 @@
 /**
- * `update` — replace the state of a session.
+ * `update` — replace the state of a session (internal).
  *
- * The next snapshot replaces the whole state: keys that are not written back are removed. Pass a
- * function to compute that snapshot from the current one, or pass the snapshot itself.
+ * Whole-snapshot replacement (keys not in the return value are removed). Updater must be synchronous;
+ * throws propagate and leave state unchanged. Returns `false` on `disposed` (no throw).
+ * `starting` updates queue after seed, before eager; `suspended` still pushes `state$`.
+ *
+ * @see Application.update
  */
 
 import type { Session } from '../../domain/model/session'
@@ -12,14 +15,7 @@ import { assertOwnedSession } from '../application/isolation'
 /** A synchronous state replacement: the next snapshot, or a function that returns it. */
 export type StateUpdate<S> = S | ((state: S) => S)
 
-/**
- * Replace the state of a session.
- *
- * @param runtime - The application runtime.
- * @param session - The session to update.
- * @param update - The next snapshot, or a synchronous function that returns it.
- * @returns `false` when the session was disposed, `true` otherwise.
- */
+/** @see Application.update */
 export function updateState<S = any>(
     runtime: ApplicationRuntime,
     session: Session<S, any>,

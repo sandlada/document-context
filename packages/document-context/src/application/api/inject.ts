@@ -1,8 +1,11 @@
 /**
- * `inject` / `inject$` — resolve a single dependency.
+ * `inject` / `inject$` — resolve a single dependency (internal).
  *
- * A single-value injection is always **nearest-wins**: the closest active provider along the
- * composed ancestor chain answers, regardless of how many other providers exist.
+ * Nearest-wins along the scope chain; only the **single-value** pool (`multi: false` providers).
+ * No `AbortSignal` or `timeoutMs`. Unsubscribing `inject$` cancels without `errors$`.
+ *
+ * @see Application.inject
+ * @see Application.inject$
  */
 
 import { Observable } from 'rxjs'
@@ -23,13 +26,13 @@ import {
 } from '../resolver'
 import { completeOnUnsubscribe } from './complete-on-unsubscribe'
 
-/** Options of a single-value injection. */
+/** Options for `inject` / `inject$`. */
 export interface InjectOptions {
     /**
-     * Whether the injection waits for a provider that may appear later.
+     * Wait for a provider to appear.
      *
-     * Element targets always wait by default; session targets reject with `UNKNOWN_SERVICE`
-     * instead.
+     * Default: **true** for element targets (pending until provider, disconnect, or dispose).
+     * Default: **false** for session targets → immediate `UNKNOWN_SERVICE` when missing.
      */
     readonly wait?: boolean
 }
@@ -178,13 +181,7 @@ export function beginInjection<TTarget = unknown>(
 }
 
 /**
- * Resolve a single dependency.
- *
- * @param runtime - The application runtime.
- * @param token - The token to resolve.
- * @param options - The injection options.
- * @param target - The injection target.
- * @returns A promise with the resolved value.
+ * @see Application.inject
  */
 export function injectToken<T, TTarget = unknown>(
     runtime: ApplicationRuntime,
@@ -196,15 +193,9 @@ export function injectToken<T, TTarget = unknown>(
 }
 
 /**
- * Resolve a single dependency as a stream.
+ * Cold stream: one emission then `complete()`, or `error` on failure. Unsubscribe = cancel (not an error).
  *
- * The stream emits one value and completes. Unsubscribing completes the stream without an error.
- *
- * @param runtime - The application runtime.
- * @param token - The token to resolve.
- * @param options - The injection options.
- * @param target - The injection target.
- * @returns The observable.
+ * @see Application.inject$
  */
 export function injectToken$<T, TTarget = unknown>(
     runtime: ApplicationRuntime,

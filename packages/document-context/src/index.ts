@@ -1,9 +1,9 @@
 /**
  * `@sandlada/document-context` — the root entry.
  *
- * The root entry carries the Phase 1 operators and the Phase 2 verbs of a **default application**.
- * The default application is assembled lazily on the first Phase 2 call, so importing this module
- * never touches a DOM global.
+ * Phase 1 operators are unbound. Phase 2 verbs delegate to a **lazy default** {@link Application}
+ * (created on first Phase 2 call) — import never touches `document`. For isolation use
+ * {@link createApplication}, {@link getDefaultApplication}, or `@sandlada/document-context/application`.
  *
  * @example
  * ```ts
@@ -154,10 +154,10 @@ function createWiredDomApplication(options?: DomApplicationOptions): {
 }
 
 /**
- * Create an isolated, pre-wired DOM application.
+ * Create an isolated, pre-wired DOM {@link Application}.
  *
- * When no custom `host` adapter is passed, this creates and owns a DOM host adapter and releases it
- * alongside the application when `app.release()` is called.
+ * Owns a DOM host adapter when `host` is omitted; `release()` disposes sessions and releases the
+ * adapter (removes `context-mount` listener). Singleton scope is **per application**, not per page JS.
  *
  * @example
  * ```ts
@@ -192,9 +192,9 @@ export function createApplication(options?: DomApplicationOptions): Application<
 }
 
 /**
- * The default application.
+ * The lazy default application used by root Phase 2 re-exports (`mount`, `inject`, …).
  *
- * It is created on the first Phase 2 call so that importing this module never touches the DOM.
+ * Created on first access; in Node without `document`, first access throws `HOST_INVALID`.
  *
  * @example
  * ```ts
@@ -216,7 +216,10 @@ export function getDefaultApplication(): Application<DomHost, Element> {
 }
 
 /**
- * Replace the default application.
+ * Replace the lazy default application.
+ *
+ * Releases the previous instance (sessions disposed, owned DOM adapter detached). Pass `null` to
+ * rebuild on the next {@link getDefaultApplication} call.
  *
  * @example
  * ```ts
@@ -227,11 +230,7 @@ export function getDefaultApplication(): Application<DomHost, Element> {
  * const app = getDefaultApplication()
  * ```
  *
- * Replacing or clearing the default application releases the previous one, so its sessions are
- * disposed. The DOM adapter created for the lazy default application is released too, which
- * removes its `context-mount` listener.
- *
- * @param application - The application to use, or `null` to rebuild it on the next call.
+ * @param application - The application to use, or `null` to rebuild lazily.
  */
 export function setDefaultApplication(application: Application<DomHost, Element> | null): void {
     const previous = defaultApplication
@@ -244,7 +243,8 @@ export function setDefaultApplication(application: Application<DomHost, Element>
 }
 
 /**
- * Mount a blueprint on a host.
+ * Mount a blueprint on the **default application**. Synchronous session; see {@link Session.ready}.
+ * {@link MountOptions} control keyed identity and TTL. Delegates to {@link getDefaultApplication}.
  *
  * @example
  * ```ts
@@ -275,7 +275,7 @@ export function mount<S>(
 }
 
 /**
- * Resolve a single dependency.
+ * Nearest-wins single-value injection on the default application. See {@link Application.inject}.
  *
  * @example
  * ```ts
@@ -333,7 +333,7 @@ export function inject(
 }
 
 /**
- * Resolve a single dependency as a stream.
+ * One-shot `inject` as Observable on the default application. Unsubscribe = cancel.
  *
  * @example
  * ```ts
@@ -397,7 +397,7 @@ export function inject$(
 }
 
 /**
- * Collect every multi-value provider of a token.
+ * Collect `multi: true` providers on the default application. See {@link Application.injectAll}.
  *
  * @example
  * ```ts
@@ -463,7 +463,7 @@ export function injectAll(
 }
 
 /**
- * Collect every multi-value provider of a token as a stream.
+ * One-shot {@link injectAll} as Observable on the default application.
  *
  * @example
  * ```ts
@@ -527,7 +527,7 @@ export function injectAll$(
 }
 
 /**
- * Read the current snapshot of a session.
+ * Synchronous snapshot read via the default application. See {@link Application.read}.
  *
  * @example
  * ```ts
@@ -555,7 +555,7 @@ export function read<S, R>(selector: (state: S) => R): (session: Session<S, any>
 }
 
 /**
- * Replace the state of a session.
+ * Whole-snapshot replace via the default application. Returns `false` when disposed.
  *
  * @example
  * ```ts
@@ -583,7 +583,7 @@ export function update<S>(updater: S | ((state: S) => S)): (session: Session<S, 
 }
 
 /**
- * Observe the state of a session.
+ * Subscribe to {@link Session.state$} via the default application.
  *
  * @example
  * ```ts
@@ -617,7 +617,7 @@ export function subscribe$<S>(listener: (state: S) => void): (session: Session<S
 }
 
 /**
- * The nearest session of an element.
+ * Nearest active session lookup on the default application. Hidden during peer `starting`.
  *
  * @example
  * ```ts
@@ -642,7 +642,7 @@ export function sessionAt(target: Element): Session<any, DomHost> | null {
 }
 
 /**
- * Track the nearest session of an element.
+ * Cold nearest-session stream on the default application (follows in-document reparenting).
  *
  * @example
  * ```ts
@@ -669,7 +669,7 @@ export function session$(target: Element): Observable<Session<any, DomHost> | nu
 }
 
 /**
- * Dispose a session.
+ * Dispose via the default application. Must be the same app that mounted the session.
  *
  * @example
  * ```ts
@@ -700,7 +700,7 @@ export function dispose(session: Session<any, any>): void {
 }
 
 /**
- * Forward connectivity facts of an existing session.
+ * User callbacks for session connectivity ({@link AttachConfig}) on the default application.
  *
  * @example
  * ```ts

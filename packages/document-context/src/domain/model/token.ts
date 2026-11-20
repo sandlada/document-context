@@ -24,8 +24,9 @@ export type Token<T> = string & { readonly [tokenBrand]: T }
 /**
  * A private token.
  *
- * Identity is reference equality. The brand property is not exported, so a private token can only be
- * produced by {@link defineToken}.
+ * Identity is reference equality inside one realm and module graph. Private tokens **cannot** be
+ * used as keyed session identity (`mount` `token` option) and **cannot** be resolved across scripts.
+ * The `name` field is debug-only and never validated.
  */
 export interface PrivateToken<T> {
     /** Debug-only label. Not validated, never used for resolution. */
@@ -135,11 +136,18 @@ export function assertResolvableToken(token: TokenLike): void {
 }
 
 /**
- * Define a token.
+ * Define a token for dependency registration and resolution.
  *
- * Visibility comes first, the name comes last. Omitting the visibility yields a public token.
- * Public tokens are strings matched across multiple script bundles. Private tokens are unique
- * object references confined to a single module realm.
+ * Visibility comes first, the name comes last. Omitting visibility yields `'public'`.
+ *
+ * **Public** tokens are plain `namespace:name` strings at runtime — two bundles that each call
+ * `defineToken('public')('app:x')` obtain the same string, so resolution uses string equality.
+ * Bare strings with the same shape are accepted by `inject` when the call site supplies `T`.
+ *
+ * **Private** tokens are object references confined to one realm; they cannot back keyed identity
+ * and never cross script boundaries.
+ *
+ * @throws {@link DocumentContextError} with code `TOKEN_INVALID` when a public name is illegal.
  *
  * @example
  * ```ts

@@ -20,11 +20,23 @@ export interface ApplicationPorts {
     readonly ssr?: SsrPort
 }
 
-/** Application level limits. */
+/**
+ * Per-{@link Application} resource caps (PORT #4).
+ *
+ * Configurable via `createApplication({ limits: { … } })` or root {@link DomApplicationOptions.limits}.
+ */
 export interface ApplicationLimits {
-    /** How many keyed sessions may be suspended at the same time. Defaults to `32`. */
+    /**
+     * Maximum keyed sessions in `suspended` at once. Default `32`.
+     *
+     * Further suspensions dispose the oldest suspended session (`disposed` reason `cap`).
+     */
     readonly maxSuspendedSessions: number
-    /** How many injections may be pending at the same time. Defaults to `1024`. */
+    /**
+     * Maximum concurrent pending `inject` / `injectAll` waits in this application. Default `1024`.
+     *
+     * Additional waits reject with `PENDING_LIMIT_EXCEEDED` (not written to `errors$`).
+     */
     readonly maxPendingInjections: number
 }
 

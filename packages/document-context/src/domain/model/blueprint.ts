@@ -9,7 +9,14 @@
 import type { Session } from './session'
 import type { TokenLike } from './token'
 
-/** Caching behaviour of a provided dependency. */
+/**
+ * Caching behaviour of a provided dependency.
+ *
+ * - `scoped` — one instance per session (default).
+ * - `singleton` — one instance per `Application`; the first registration wins, later ones report
+ *   `SINGLETON_CONFLICT` on `errors$`.
+ * - `transient` / `prototype` — a new instance on every injection (same semantics).
+ */
 export type ProviderLifecycle = 'scoped' | 'singleton' | 'transient' | 'prototype'
 
 /** The lifecycle hooks a blueprint can declare. */
@@ -18,8 +25,16 @@ export type HookType = 'mount' | 'dispose' | 'suspend' | 'resume' | 'adopt'
 /**
  * A hook callback.
  *
- * Returning a function registers a cleanup callback. Returning a promise makes `ready` (or the
- * async dispose) wait for it; a promise's resolved value is **not** treated as a cleanup callback.
+ * Only **`onMount`** may return a function — it registers a cleanup that runs at disposal, in LIFO
+ * order, **before** `onDispose` hooks. **`onDispose`** may also return a function, which runs
+ * immediately during that hook's turn (not deferred as cleanup).
+ *
+ * `onSuspend`, `onResume` and `onAdopt` ignore function returns.
+ *
+ * Any hook may return a `Promise`. **`onMount`** makes `ready` wait for it; a rejection fails init
+ * and disposes the session. **`onDispose`** collects the promise for `session[Symbol.asyncDispose]()`.
+ * Other hooks await the promise; rejections become `HOOK_ERROR` on `errors$` and do not stop siblings.
+ * A promise's resolved value is never treated as a cleanup callback.
  */
 export type HookFn = (session: Session<any, any>) => void | (() => void) | Promise<void>
 
@@ -28,9 +43,11 @@ export interface FactoryTools {
     /** The session the factory belongs to. */
     readonly session: Session<any, any>
     /**
-     * Read an already-created dependency.
+     * Read an already-created dependency synchronously.
      *
-     * Only tokens declared through `uses` can be read, and only after they have been created.
+     * Only tokens listed in `uses` are reachable. Each one must already be resolved before this
+     * factory runs — the same nearest-wins rules as `inject` apply. If a declared `uses` token
+     * cannot be resolved, `ready` rejects with `UNKNOWN_SERVICE`.
      */
     readonly use: <U>(token: TokenLike<U>) => U
 }
@@ -48,7 +65,11 @@ export interface ProviderRegistration {
     readonly lifecycle: ProviderLifecycle
     /** Whether the factory runs during initialization instead of on first injection. */
     readonly eager: boolean
-    /** Whether `injectAll` collects this registration. */
+    /**
+     * Whether `injectAll` / `injectAll$` collect this registration.
+     *
+     * Multi registrations live in a separate pool: single-value `inject` never sees them.
+     */
     readonly multi: boolean
     /** Tokens that are created before this factory runs. */
     readonly uses: readonly TokenLike[]
@@ -86,8 +107,9 @@ export type BlueprintOperator<S> = (blueprint: Blueprint<S>) => Blueprint<S>
 /**
  * Create the seed blueprint of a session.
  *
- * The initial state is **copied**, so later mutations of the caller's object cannot leak into the
- * session.
+ * Phase 1 only: no DOM access, no factories run. The initial state is **deep-copied** (E-2): later
+ * mutations of the caller's object do not leak into the session. Snapshots are not `Object.freeze`d;
+ * callers must treat them as immutable by convention.
  *
  * @example
  * ```ts
@@ -130,7 +152,9 @@ export function createContext<S>(initial: S): Blueprint<S> {
 }
 
 /**
- * Compose blueprint operators.
+ * Compose blueprint operators left to right.
+ *
+ * Pure Phase 1: operators return new blueprints and never touch the DOM or run factories.
  *
  * @example
  * ```ts

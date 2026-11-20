@@ -1,20 +1,39 @@
 /**
  * Session status and lifecycle event vocabulary.
+ *
+ * `mount` returns the handle synchronously; `status` and `lifecycle$` track progression.
+ * While `starting`, `sessionAt` / `session$` do not surface the session.
  */
 
-/** The four states a session can be in. */
+/**
+ * The four states a session can be in.
+ *
+ * - `starting` — init in progress; `update` queues after seed, before eager providers.
+ * - `active` — connected (or SSR placeholder); hooks and streams active.
+ * - `suspended` — keyed session waiting for resuscitation within TTL; `update` and `state$` still work.
+ * - `disposed` — terminal; `update` returns `false`, `inject` rejects `DISPOSED_SESSION`.
+ */
 export type SessionStatus = 'starting' | 'active' | 'suspended' | 'disposed'
 
-/** Why a session reached `disposed`. */
+/**
+ * Why a session reached `disposed`.
+ *
+ * - `explicit` — `dispose()` or Application `release()`.
+ * - `disconnect` — anonymous session confirmed disconnect.
+ * - `ttl` — keyed session suspension expired.
+ * - `cap` — global suspended-session cap exceeded.
+ * - `conflict` — identity conflict resolution disposed the previous session.
+ */
 export type DisposalReason = 'explicit' | 'disconnect' | 'ttl' | 'cap' | 'conflict'
 
-/** Lifecycle event names carried by `session.lifecycle$`. */
+/** Event names on the hot {@link Session.lifecycle$} stream (not emitted during `starting`). */
 export type LifecycleEventType = 'active' | 'suspended' | 'resumed' | 'adopted' | 'disposed'
 
 /**
- * A lifecycle event.
+ * A lifecycle event delivered on `lifecycle$`.
  *
- * `disposed` is the only event that carries a {@link DisposalReason}.
+ * Hot stream: subscribers receive the current backing event on subscribe. Completes when the session
+ * is `disposed`. Only `disposed` carries a {@link DisposalReason}.
  */
 export type LifecycleEvent =
     | { readonly type: 'active' }

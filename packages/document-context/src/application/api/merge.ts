@@ -1,8 +1,8 @@
 /**
- * `merge` — the pure deep-merge helper.
+ * `merge` — the pure deep-merge helper (Phase 1 exception: not data-last).
  *
- * `merge` never writes to a session. It only produces a new object so that callers can build the
- * next snapshot themselves, for example `update((state) => merge(state, { user: { name: 'Ada' } }))`.
+ * Never writes to a session and never deletes keys omitted from `patch`. Use inside `update` when
+ * nested fields need merging — `update` itself always replaces the whole snapshot.
  */
 
 import { isPlainObject, NON_COPIED_KEYS } from '../../domain/model/blueprint'
@@ -10,9 +10,9 @@ import { isPlainObject, NON_COPIED_KEYS } from '../../domain/model/blueprint'
 /**
  * Deep-merge two values.
  *
- * Plain objects are merged key by key. Arrays, `null`, dates and every other non-plain value are
- * replaced wholesale. Keys the patch does not mention are kept — `merge` never deletes. The
- * forbidden keys `__proto__`, `constructor` and `prototype` are never merged.
+ * Plain objects merge key by key recursively. Arrays, `null`, dates and other non-plain values in
+ * `patch` replace the corresponding key wholesale. Keys the patch omits are kept. The forbidden
+ * keys `__proto__`, `constructor` and `prototype` are never merged.
  *
  * @example
  * ```ts

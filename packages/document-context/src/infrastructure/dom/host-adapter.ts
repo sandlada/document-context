@@ -41,11 +41,14 @@ export interface DomHostAdapter extends HostAdapter<DomHost, Element> {
 }
 
 /**
- * Create the DOM host adapter.
+ * Browser host adapter for `createApplication({ host })`.
  *
- * @param options - The document to observe and the scheduler to use. Defaults to the ambient
- * document and the browser scheduler.
+ * Bundles connectivity (central observer), scheduler, scope transport (Context Protocol), and
+ * `data-context-key` token I/O. Call `release()` when dropping the application to detach listeners.
+ *
+ * @param options - `document` and `scheduler`; defaults to ambient `document` + frame/microtask timing.
  * @returns The adapter.
+ * @throws {@link DocumentContextError} `HOST_INVALID` when no `document` is available.
  */
 export function createDomHostAdapter(options?: {
     document?: Document

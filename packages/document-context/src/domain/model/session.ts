@@ -51,7 +51,10 @@ export interface Host<TNative = unknown> {
     /** The composed ancestor host, or `null` at the end of the chain. */
     readonly parent: Host | null
     /**
-     * The underlying platform object.
+     * The underlying platform object (always dereferenced; E-3).
+     *
+     * Does not throw during suspension solely because the node was detached. Server hosts have no
+     * native object.
      *
      * @throws When the host does not expose a native object (server hosts).
      */
@@ -70,7 +73,8 @@ export interface Host<TNative = unknown> {
 /**
  * A non-DOM placeholder host used by SSR.
  *
- * It has no parent chain, dispatches no events and exposes no native object.
+ * Always connected until the request disposes the session. No parent chain, events, or `native()`.
+ * `inject` targets must be the {@link Session} handle (element targets → `UNKNOWN_SERVICE`).
  */
 export interface ServerHost {
     readonly kind: 'server'
@@ -82,32 +86,63 @@ export type MountTarget = Element | ServerHost
 /**
  * Everything `inject` accepts as its final argument.
  *
+ * **Element** — walks the composed ancestor chain; waits for providers by default.
+ * **Session** — resolves only within that session's blueprint and active ancestors; rejects
+ * immediately with `UNKNOWN_SERVICE` unless `wait: true`.
+ *
  * @typeParam TTarget - The raw element type of the host adapter.
  */
 export type LateTarget<TTarget = Element> = TTarget | Session<any, any>
 
 /**
- * The handle returned by `mount`.
+ * The synchronous handle returned by `mount`.
+ *
+ * Exists immediately with `status: 'starting'`. `ready` settles when initialization succeeds or
+ * fails. Keyed sessions may fulfill `ready` while `suspended` (init disconnect). Verbs on this
+ * session must use the same `Application` instance that mounted it (`FOREIGN_SESSION` otherwise).
  *
  * @typeParam S - The state shape.
  * @typeParam THost - The host flavour exposed by the owning adapter.
  */
 export interface Session<S, THost extends Host = Host> {
-    /** The stable host facade. */
+    /**
+     * Stable host facade (same object after suspend/resume).
+     *
+     * `native()` on the current element after resuscitation.
+     */
     readonly host: THost
-    /** The keyed identity of this session, or `null` for anonymous sessions. */
+    /** Keyed identity from `mount` options, or `null` for anonymous sessions (disconnect → dispose). */
     readonly token: string | null
-    /** The current lifecycle status. */
+    /** Current lifecycle phase. See {@link SessionStatus}. */
     readonly status: SessionStatus
-    /** Resolves once initialization finished (or the session failed to initialize). */
+    /**
+     * Initialization completion.
+     *
+     * Rejects on fatal init (`onMount`, eager, `UNCONNECTED_HOST` for anonymous, `signal` abort).
+     * Resolves when keyed init ends suspended without running `onMount`.
+     */
     readonly ready: Promise<void>
-    /** Hot stream of state snapshots; replays the current snapshot on subscribe. */
+    /**
+     * Hot snapshot stream (RX #5).
+     *
+     * Replays current snapshot on subscribe; pushes synchronously after successful `update` (reference
+     * equality dedupes). Still pushes while `suspended`. Completes on `disposed`.
+     */
     readonly state$: Observable<S>
-    /** Hot stream of non-fatal errors. */
+    /**
+     * Hot non-fatal error stream.
+     *
+     * `SINGLETON_CONFLICT`, `HOOK_ERROR`, etc. Does not replay full history; buffers during init.
+     * Completes after dispose cleanup settles.
+     */
     readonly errors$: Observable<DocumentContextError>
-    /** Hot stream of lifecycle events; backs the current status on subscribe. */
+    /**
+     * Hot lifecycle event stream (RX #6).
+     *
+     * Replays backing event for current status on subscribe. Completes on `disposed`.
+     */
     readonly lifecycle$: Observable<LifecycleEvent>
-    /** Aborted when the session is disposed. Safe to hand to `fetch`. */
+    /** Aborted when the session is disposed. Safe for `fetch` and internal abort-bounded work. */
     readonly abortSignal: AbortSignal
     /**
      * Dispose the session and wait for the asynchronous cleanup to settle.

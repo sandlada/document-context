@@ -1,8 +1,9 @@
 /**
  * `mount` — the Phase 2 entry point.
  *
- * `mount` is **synchronous**: it returns the session handle right away. `session.ready` reports
- * whether the initialization finished.
+ * Returns a {@link Session} synchronously; {@link Session.ready} tracks init.
+ *
+ * @see Application.mount — public mount verb.
  */
 
 import { DocumentContextError } from '../../domain/model/errors'
@@ -27,30 +28,50 @@ import {
 } from '../lifecycle/resume'
 import { watchConnectivity } from '../lifecycle/disconnect'
 
-/** Options of a single mount. */
+/** Options passed to `mount(blueprint, options)`. */
 export interface MountOptions {
-    /** The keyed identity of the session. */
+    /**
+     * Keyed identity (`namespace:name`). Enables suspend/resume within {@link suspensionTtlMs}.
+     *
+     * Omitted → anonymous session: confirmed disconnect disposes immediately (no suspend).
+     */
     readonly token?: string
-    /** How long a suspended session may wait for resuscitation. Defaults to `5000`. */
+    /**
+     * Milliseconds a keyed session may stay `suspended` before disposal. Default `5000`.
+     *
+     * `0` disposes on confirmed disconnect. `Infinity` requires {@link retention} `'pinned'`, else
+     * `INVALID_OPTIONS`.
+     */
     readonly suspensionTtlMs?: number
-    /** `pinned` keeps the session alive regardless of TTL and suspension cap. */
+    /**
+     * `'pinned'` ignores suspension TTL and the global suspended-session cap; only explicit
+     * `dispose` or conflict ends the session. Required when `suspensionTtlMs` is `Infinity`.
+     */
     readonly retention?: 'default' | 'pinned'
-    /** How to react to an identity conflict on the same host. Defaults to `throw`. */
+    /**
+     * Same-host identity conflict only (`throw` | `replace` | `reset`). Default `throw`.
+     *
+     * Does **not** apply to two **connected** hosts sharing a token — that throws `KEYED_CONFLICT`.
+     */
     readonly onConflict?: 'throw' | 'replace' | 'reset'
-    /** Cancels the mount while it is still `starting`. */
+    /**
+     * Aborts the mount while `status === 'starting'`. `ready` rejects with `signal.reason` (E-1).
+     *
+     * No effect after `active`; use `dispose(session)` instead.
+     */
     readonly signal?: AbortSignal
 }
 
 const DEFAULT_SUSPENSION_TTL_MS = 5000
 
 /**
- * Mount a blueprint on a host.
+ * Mount a blueprint on a host (internal).
  *
- * @param runtime - The application runtime.
- * @param blueprint - The blueprint to mount.
- * @param options - The mount options.
- * @param target - The mount target: a connected element or a server placeholder host.
- * @returns The session handle.
+ * @throws {@link DocumentContextError} `UNCONNECTED_HOST` when the browser target is disconnected.
+ * @throws {@link DocumentContextError} `HOST_INVALID` / `TOKEN_INVALID` / `KEYED_CONFLICT` /
+ *   `INVALID_OPTIONS` per mount rules.
+ *
+ * @see Application.mount
  */
 export function mountSession<S, TTarget = unknown>(
     runtime: ApplicationRuntime,

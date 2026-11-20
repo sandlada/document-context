@@ -1,22 +1,17 @@
 /**
- * `read` — read the current state snapshot synchronously.
+ * `read` — synchronous snapshot projection (internal).
  *
- * `read` never takes part in lazy loading and never returns a promise. On a disposed session it
- * returns the last snapshot.
+ * Not reactive; not lazy. Works in `starting`, `active`, `suspended`; on `disposed` returns the last
+ * snapshot. Same snapshot contract as `state$` (E-2).
+ *
+ * @see Application.read
  */
 
 import type { Session } from '../../domain/model/session'
 import type { ApplicationRuntime } from '../context'
 import { assertOwnedSession } from '../application/isolation'
 
-/**
- * Read the current state snapshot of a session.
- *
- * @param runtime - The application runtime.
- * @param session - The session to read.
- * @param selector - The projection applied to the snapshot.
- * @returns The projected value.
- */
+/** @see Application.read */
 export function readState<S = any, R = any>(
     runtime: ApplicationRuntime,
     session: Session<S, any>,

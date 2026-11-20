@@ -1,8 +1,28 @@
 /**
  * Error taxonomy for `@sandlada/document-context`.
  *
- * This module is the single source of truth for failure identity. Every failure carries a stable
- * {@link ErrorCode} so callers can branch on `code` instead of on message text.
+ * Every failure carries a stable {@link ErrorCode}. Branch on `code`, not message text.
+ * Cancellation (unsubscribing from `inject$` / `injectAll$`) is **not** an error.
+ *
+ * Where a code appears (one path per failure):
+ *
+ * | Code | Typical trigger | Surface |
+ * | :--- | :--- | :--- |
+ * | `UNCONNECTED_HOST` | `mount` on a disconnected element; anonymous session confirmed disconnect during init | throw / `ready` reject |
+ * | `HOST_INVALID` | Invalid mount target; no `document` for root verbs; SSR `inject` on non-session target | throw |
+ * | `TOKEN_INVALID` | Public name not `namespace:name` | throw |
+ * | `KEYED_CONFLICT` | Two connected hosts share a keyed token; same-host conflict with `onConflict: 'throw'` | throw |
+ * | `SINGLETON_CONFLICT` | Duplicate singleton in one Application (first wins) | `errors$` |
+ * | `UNKNOWN_SERVICE` | Session-target `inject` without provider and without `wait`; unresolvable `uses`; SSR element `inject` | Promise / stream / `ready` reject |
+ * | `CIRCULAR_DEPENDENCY` | `uses` cycle or dynamic wait cycle | `ready` / Promise / stream reject |
+ * | `DISPOSED_SESSION` | `inject` on disposed session; pending when Application releases | Promise / stream reject |
+ * | `HOOK_ERROR` | Non-mount hook failure (`onSuspend`, `onResume`, `onAdopt`, `onDispose`) | `errors$` |
+ * | `INVALID_OPTIONS` | Illegal mount options (e.g. `Infinity` TTL without `pinned`) | throw |
+ * | `PENDING_LIMIT_EXCEEDED` | Too many pending injections in one Application | Promise / stream reject |
+ * | `FOREIGN_SESSION` | Verb on a session owned by another Application | throw |
+ *
+ * `onMount` / eager factory failure rejects `ready` and disposes (not `HOOK_ERROR`).
+ * `MountOptions.signal` abort during `starting` rejects `ready` with `signal.reason` (E-1; no `MOUNT_ABORTED`).
  */
 
 export type ErrorCode =

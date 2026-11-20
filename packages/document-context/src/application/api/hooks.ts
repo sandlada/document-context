@@ -19,10 +19,15 @@ function hookOperator(type: HookType, hook: HookFn): BlueprintOperator<any> {
 }
 
 /**
- * Run a hook the first time the session becomes `active`.
+ * Run a hook the first time the session becomes `active` (FIFO among `onMount` hooks).
  *
- * The hook may return a cleanup function — it runs when the session is finally disposed, before
- * the `onDispose` hooks. It may also return a promise; `ready` waits for it.
+ * If init ends in `suspended` before `active` (keyed session disconnects during `starting`), `onMount`
+ * is skipped until the first `onResume`, which runs the missed `onMount` first.
+ *
+ * Returning a function registers cleanup that runs at disposal in LIFO order, before `onDispose`
+ * hooks. Suspension does not run mount cleanups. A returned promise makes `ready` wait; failure
+ * rejects `ready`, runs registered cleanups, and disposes the session (fatal). SSR server mounts
+ * skip `onMount`.
  *
  * @example
  * ```ts
@@ -58,7 +63,11 @@ export function onMount(hook: HookFn): BlueprintOperator<any> {
 }
 
 /**
- * Run a hook when the session is disposed. Disposal hooks run in LIFO order.
+ * Run a hook when the session enters `disposed` (LIFO among `onDispose` hooks).
+ *
+ * A returned function runs immediately during this hook's turn (not deferred). A returned promise
+ * is collected for `session[Symbol.asyncDispose]()`. Failures become `HOOK_ERROR` on `errors$` and
+ * do not stop remaining dispose hooks.
  *
  * @example
  * ```ts
@@ -86,7 +95,10 @@ export function onDispose(hook: HookFn): BlueprintOperator<any> {
 }
 
 /**
- * Run a hook when the session moves from `active` to `suspended`.
+ * Run a hook when the session moves from `active` to `suspended` (FIFO).
+ *
+ * Does **not** run for `starting → suspended`. Function returns are ignored. Failures become
+ * `HOOK_ERROR` on `errors$`; remaining hooks still run.
  *
  * @example
  * ```ts
@@ -117,7 +129,10 @@ export function onSuspend(hook: HookFn): BlueprintOperator<any> {
 }
 
 /**
- * Run a hook when a suspended session resumes.
+ * Run a hook when a suspended session returns to `active` (FIFO).
+ *
+ * On the first resume after init suspended, any skipped `onMount` runs before `onResume` hooks.
+ * Function returns are ignored. Failures become `HOOK_ERROR` on `errors$`.
  *
  * @example
  * ```ts
@@ -143,7 +158,11 @@ export function onResume(hook: HookFn): BlueprintOperator<any> {
 }
 
 /**
- * Run a hook when the host node is adopted into another document.
+ * Run a hook when the host node is adopted into another `Document` while the session stays `active`
+ * (FIFO).
+ *
+ * Function returns are ignored. Failures become `HOOK_ERROR` on `errors$`. Re-read `session.host.native()`
+ * after adoption; do not cache a node reference across suspend/resume.
  *
  * @example
  * ```ts
