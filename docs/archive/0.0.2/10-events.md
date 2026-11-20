@@ -88,7 +88,7 @@ sequenceDiagram
 
 會話 **`disposed`** 時，宿主派發 `context-dispose`。`detail.context` 為 keyed token 字串；匿名會話可為 `null`。
 
-- 追蹤最近會話的熱流（如 `session$`）在該宿主子樹上可能變為 `null`。
+- 追蹤最近會話的冷流（如 `session$`）在該宿主子樹上可能變為 `null`。
 - **元素目標**上 pending 的 `inject` **不**因這個事件單獨終止；仍由斷線、`abortSignal` 或解析完成結束。見 [04-promise-lazy.md](./04-promise-lazy.md)。
 
 ### 10.1.4 互操作的最低要求

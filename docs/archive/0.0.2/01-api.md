@@ -104,7 +104,7 @@ type Factory<T> = (tools: {
 | 選項 | 預設 | 意義 |
 | :--- | :--- | :--- |
 | `lifecycle: 'scoped'` | 是 | 每個 Session 一份（.NET Scoped） |
-| `lifecycle: 'singleton'` | | 每個 Document（伺服器上是每個請求）一份，先註冊者勝 |
+| `lifecycle: 'singleton'` | | 每個 Application（SSR 上每個請求一份）一份，先註冊者勝 |
 | `lifecycle: 'transient'` 或 `'prototype'` | | 每次 `inject` 新的一份。`prototype` 與 `transient` 相同（Spring prototype / .NET Transient） |
 | `eager: false` | 是 | 第一次 `inject` 才建立 |
 | `multi: false` | 是 | `true` 時可由 `injectAll` / `injectAll$` 收集；**單值 `inject` 仍 nearest-wins**，不會因為存在 `multi` 註冊而改變。排序見 [04-promise-lazy.md](./04-promise-lazy.md) §4.5 |
@@ -154,7 +154,7 @@ const theme = await inject<'dark' | 'light'>('app:theme')(element)
 
 ## 1.5 狀態
 
-`update` 的回傳值就是下一份狀態，與 React `useState` 的 setter 相同。函式收到上一份狀態，回傳的物件整份換上。上一份裡有、回傳值裡沒有的鍵會被刪除。
+`update` 回傳 **`boolean`**：`true` 表示狀態已替換；`false` 表示會話已 `disposed`，狀態未變（見下文）。updater 收到上一份狀態，回傳的物件整份換上。上一份裡有、回傳值裡沒有的鍵會被刪除。
 
 要留下原欄位，呼叫者自己展開：
 
@@ -191,7 +191,7 @@ updater 拋錯時，錯誤**原樣向外拋出**，狀態**不變**，快照**�
 
 `suspended` 期間的 `update` **允許**，且 `state$` 訂閱者照常收到推送。暫停不是靜止。
 
-快照是**不可變**的：交到呼叫者手上後不得被改動。`createContext(initial)` 在建立藍圖時**複製**初始狀態，呼叫者之後改動原始物件不影響會話。
+快照依約定**不得被呼叫者直接變異**（裁定 `E-2`）：`createContext(initial)` 在建立藍圖時**複製**初始狀態，呼叫者之後改動原始物件不影響會話；實作不對快照做 `Object.freeze`。
 
 `subscribe$` 在會話銷毀時結束訂閱；`state$` 本身也會在會話銷毀時**完成**（[13-reactivity](./13-reactivity.md) §13.2）。要提早結束就自己退訂，不必再包一層 `takeUntil`。
 

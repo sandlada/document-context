@@ -24,7 +24,7 @@
 | **Lazy** | 預設。第一次 `inject` 才執行工廠。 |
 | **Eager** | 掛載初始化的一部分。`ready` 會等待。 |
 | **scoped** | 每個 Session 一份依賴。對應 .NET Scoped。 |
-| **singleton** | 每個 Document 一份；SSR 上每個請求一份。對應 Spring / .NET Singleton。 |
+| **singleton** | 每個 Application 一份；SSR 上每個請求一份。對應 Spring / .NET Singleton。 |
 | **transient / prototype** | 每次 `inject` 新建。`prototype` 是 `transient` 的別名。對應 .NET Transient 與 Spring prototype。 |
 | **multi** | `provide` 選項。`true` 時只由 `injectAll` / `injectAll$` 收集；與單值 `inject` 並存時，單值仍 nearest-wins。 |
 | **from-bottom-to-top** | `injectAll` 的預設 `direction`：作用域鏈由近到遠（自底向頂）。 |

@@ -125,3 +125,17 @@
 | `ERR #11` | `FOREIGN_SESSION` | 是 | **已實作** | [12-errors](./12-errors.md) §12.4 |
 | `ERR #12` | `INVALID_OPTIONS` | 是 | **已實作** | [12-errors](./12-errors.md) §12.4 |
 | `ERR #13` | `PENDING_LIMIT_EXCEEDED` | 是 | **已實作** | [12-errors](./12-errors.md) §12.4 |
+
+---
+
+## 19.7 書面審計記錄（定版門 3）
+
+| 欄位 | 內容 |
+| :--- | :--- |
+| **日期** | 2026-11-20 |
+| **審計範圍** | 規範章 [02-lifecycle](./02-lifecycle.md)、[04-promise-lazy](./04-promise-lazy.md)、[05-ssr](./05-ssr.md)、[12-errors](./12-errors.md)、[13-reactivity](./13-reactivity.md)、[14-ports](./14-ports.md) |
+| **方法** | 逐節對照 `packages/document-context` 實作與 [15-testing](./15-testing.md) 矩陣中具名測試；可疑行為以「先寫會失敗的 vitest（標題含不變式 ID）→再修」為準則；本輪未產生新的失敗測試檔 |
+| **驗證指令結果** | `pnpm run typecheck`（通過）；`pnpm --filter @sandlada/document-context verify:examples`（31 個 `@example` 區塊通過）；`pnpm exec vitest run`（45 files / 330 tests 全綠） |
+| **審計結論** | **通過**：未發現需改程式碼的新偏差；本輪無新增或修補的不變式 ID |
+| **同期規範收尾** | 關閉殘餘文件漂移：`01-api` §1.4／§1.5（`E-5`、`E-7`、`E-2`）、`06-glossary`、`13-reactivity` §13.5（`E-4`）、`15-testing` §15.2.7 台帳、`15-testing` §15.5.2 路徑；`10-events` §10.2 將 `session$` 敘述與 `E-4` 對齊 |
+| **仍留待發布切割** | [`CHANGELOG.md`](../../packages/document-context/CHANGELOG.md) `[Unreleased]` 收版、`16-packaging` §16.6 版本政策與 `0.0.2-20261105.a` 對齊、`pnpm run test:browser` 納入發布閘門（見 CONTRIBUTING §9） |

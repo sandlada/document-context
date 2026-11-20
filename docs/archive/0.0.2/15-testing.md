@@ -278,12 +278,14 @@ it('[LC #3] 斷線後先經一次微任務重掛確認，節點仍在文件中�
 | 裁定 ID | 主題 | 處置方向 | 裁決結論與依據 | 影響範圍 |
 | :--- | :--- | :--- | :--- | :--- |
 | **C-2** | 根入口匯出 `createApplication` | **已落地** | `AGENTS.md` §1 明定單一組合根 `src/index.ts` 裝配 ports 至 `createApplication({ host, ssr? })`。根入口匯出預接線版本 `createApplication(options?: DomApplicationOptions)`，`./application` 維持純粹 port 注入版 `createApplication(ports)`。 | `src/index.ts`、`01-api.md`、`18-recipes.md`、`16-packaging.md` |
-| **C-3** | 根入口 `mount` 對 `serverHost` 支援 | **改文件** | 根入口預設為瀏覽器環境 Application，SSR 掛載應明確透過 `createSsrApplication()`（或 `./application` + `./infrastructure/ssr`），保持責任單純。 | `05-ssr.md`、`09-mount-host.md` §9.3、`18-recipes.md` §18.8 |
-| **D-5** | DOM provider 索引歸屬 Application vs Document | **改文件** | 索引維持 Document 級。這是跨 bundle / 跨 Application 依賴解析與 nearest-wins 冒泡的前提，實作具備清晰防禦機制。更新歸屬表標記為「環境級（Document）」。 | `14-ports.md` §14.6、`PORT #6` |
+| **C-3** | 根入口 `mount` 對 `serverHost` 支援 | **已落地** | 根入口預設為瀏覽器環境 Application，SSR 掛載應明確透過 `createSsrApplication()`（或 `./application` + `./infrastructure/ssr`），保持責任單純。 | `05-ssr.md`、`09-mount-host.md` §9.3、`18-recipes.md` §18.8 |
+| **D-5** | DOM provider 索引歸屬 Application vs Document | **已落地** | 索引維持 Document 級。這是跨 bundle / 跨 Application 依賴解析與 nearest-wins 冒泡的前提，實作具備清晰防禦機制。歸屬表標記為「環境級（Document）」。 | `14-ports.md` §14.6、`PORT #6` |
 | **E-1** | `MOUNT_ABORTED` 錯誤碼存廢 | **已落地** | `MountOptions.signal` 中止時，平台標準慣例為 `ready` 以 `signal.reason` 拒絕，不另行包裝獨立錯誤碼。已於代碼與文件廢止 `MOUNT_ABORTED`。 | `12-errors.md`、`17-migration.md`、`src/domain/model/errors.ts` |
-| **E-2** | 快照不可變性保證 | **改文件** | 不凍結快照為效能取捨。語意定為「種子在 `createContext` 複製；呼叫者不得主動修改回傳快照（無 `Object.freeze` 硬保證）」。 | `01-api.md` §1.5、`13-reactivity.md` §13.2、`API #7` |
-| **E-3** | 暫停期 `native()` 是否拋出 `HOST_INVALID` | **改文件** | DOM 節點回收與否無法在 JS 層可靠判定。`native()` 永遠解參考回傳宿主元素，刪除拋錯條款。 | `12-errors.md` §12.3、§12.4 |
-| **E-4** | `session$` 冷熱串流語意 | **改文件** | `session$` 為冷流，每次訂閱重新掛載並立即推送當前最近會話，退訂時即釋放 DOM 觀察監聽，確保無訂閱零洩漏（`RX #7`、`RX #9`）。 | `03-dom.md` §3.4、`13-reactivity.md` §13.1、§13.5 |
+| **E-2** | 快照不可變性保證 | **已落地** | 不凍結快照為效能取捨。語意定為「種子在 `createContext` 複製；呼叫者不得主動修改回傳快照（無 `Object.freeze` 硬保證）」。 | `01-api.md` §1.5、`13-reactivity.md` §13.2、`API #7` |
+| **E-3** | 暫停期 `native()` 是否拋出 `HOST_INVALID` | **已落地** | DOM 節點回收與否無法在 JS 層可靠判定。`native()` 永遠解參考回傳宿主元素，刪除拋錯條款。 | `12-errors.md` §12.3、§12.4 |
+| **E-4** | `session$` 冷熱串流語意 | **已落地** | `session$` 為冷流，每次訂閱重新掛載並立即推送當前最近會話，退訂時即釋放 DOM 觀察監聽，確保無訂閱零洩漏（`RX #7`、`RX #9`）。 | `03-dom.md` §3.4、`13-reactivity.md` §13.1、§13.5 |
+| **E-5** | 詞彙表 singleton 歸屬 | **已落地** | 「每個 Document 一份」改為「每個 Application 一份」；SSR 仍為每請求一份。 | `06-glossary.md`、`01-api.md` §1.4 |
+| **E-7** | `update` 回傳語意與 `useState` 類比 | **已落地** | `update` 回傳 `boolean`（disposed no-op 為 `false`），刪除「回傳下一份狀態」與 React `useState` setter 類比。 | `01-api.md` §1.5、`API #3` |
 
 ---
 
@@ -415,7 +417,7 @@ conformance 套件的每一條測試對照 [10-events.md](./10-events.md) §10.1
 - 第三方只派發**一次** `context-request` 且發生在提供者 `active` **之前** → 本庫**不會**補發（[10-events](./10-events.md) §10.1.2）；此處斷言的是「不補發」這個**已知限制**，不是行為契約。
 - 第三方使用**不同**的事件名 → 彼此不互相解析（[10-events](./10-events.md) §10.6）。
 
-conformance 套件的放置位置：`src/integration/` 或 `src/e2e/`，**不得**放在 `src/domain/`（它依賴 DOM）。
+conformance 套件的放置位置：`test/integration/` 或 `test/e2e/`，**不得**放在 `src/domain/`（它依賴 DOM）。
 
 ---
 
