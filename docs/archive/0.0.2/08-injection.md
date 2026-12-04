@@ -25,6 +25,8 @@ provide(idToken, () => crypto.randomUUID(), { lifecycle: 'prototype' })
 
 `singleton` 不跨 Application 實例，也不活過 SSR 請求。見 [07-tokens.md](./07-tokens.md) §7.2、[14-ports.md](./14-ports.md) §14.6。
 
+單值 singleton 以最早仍存活的註冊為準。作用域鏈上的重複註冊使用該 Application 的同一個勝出實例，本地讀取與 DOM 事件回應一致。擁有者銷毀後，下一筆仍存活的註冊接手。
+
 `transient` / `prototype` 的 `uses` 依賴仍按它們自己的生命週期建立一次；只有這個工廠本身每次 `inject` 再跑。
 
 進行中的 Promise：`scoped` 與 `singleton` 合併成同一個 Promise。`transient` / `prototype` 不合併，兩次 `inject` 是兩次工廠呼叫。拒絕後，`scoped` / `singleton` 清掉快取，下一次可以重試。

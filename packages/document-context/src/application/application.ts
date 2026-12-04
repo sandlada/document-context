@@ -1,7 +1,7 @@
 /**
- * The composition root.
+ * The port-driven application runtime.
  *
- * An `Application` wires ports into one runtime shell: session index, keyed stash, singleton slots,
+ * An `Application` owns its session indexes, suspension pool, singleton registry,
  * pending injections, and every Phase 2 verb. **Isolation boundary** — no mutable session state at
  * module scope. Verbs on a {@link Session} must use the same instance that mounted it
  * (`FOREIGN_SESSION` otherwise). {@link Application.release} is idempotent and disposes all sessions.
@@ -9,16 +9,13 @@
 
 import type { Observable, Subscription } from 'rxjs'
 import { DocumentContextError } from '../domain/model/errors'
-import type { Blueprint, ProviderRegistration } from '../domain/model/blueprint'
+import type { Blueprint } from '../domain/model/blueprint'
 import type { Host, LateTarget, MountTarget, Session } from '../domain/model/session'
-import type { RegisteredService, TokenLike } from '../domain/model/token'
+import type { RegisteredService, TokenLike, UnbrandedTokenName } from '../domain/model/token'
 import type {
     ApplicationLimits,
     ApplicationPorts,
-    CacheSlot,
     MultiCaptureState,
-    PendingRequest,
-    ProviderCacheKey,
     SingleProbeState,
 } from './context'
 import type { ContextRequestDetail } from '../domain/ports/scope-transport'
@@ -39,7 +36,9 @@ import { assertOwnedSession } from './application/isolation'
 import { buildPorts, type ApplicationOptions } from './application/ports-contract'
 import { scheduleRecheck } from './scheduling'
 import { handleConfirmedDisconnect } from './lifecycle/disconnect'
-import { schedulePendingRetry } from './pending'
+import { Suspensions } from './lifecycle/suspensions'
+import { SingletonRegistry } from './scopes/singletons'
+import { schedulePendingRetry, type TrackedPendingRequest } from './pending'
 
 /**
  * User-side connectivity callbacks for {@link Application.attach}.
@@ -78,6 +77,8 @@ export interface Application<THost extends Host = Host, TTarget = unknown> {
      * @param blueprint - The blueprint to mount.
      * @param options - Keyed identity, TTL, conflict handling, starting abort.
      * @returns `(target) => session`.
+     * @throws {@link DocumentContextError} for invalid options, an invalid or disconnected host,
+     *   an invalid token, or a keyed conflict.
      */
     mount<S>(
         blueprint: Blueprint<S>,
@@ -102,7 +103,7 @@ export interface Application<THost extends Host = Host, TTarget = unknown> {
      * @returns A function that takes the injection target.
      */
     inject<K extends string>(
-        token: K,
+        token: K & UnbrandedTokenName,
         options?: InjectOptions,
     ): (target: LateTarget<TTarget>) => Promise<RegisteredService<K>>
     /**
@@ -112,7 +113,7 @@ export interface Application<THost extends Host = Host, TTarget = unknown> {
      * @param options - The injection options.
      * @returns A function that takes the injection target.
      */
-    inject<T>(token: string, options?: InjectOptions): (target: LateTarget<TTarget>) => Promise<T>
+    inject<T>(token: TokenLike<T> | UnbrandedTokenName, options?: InjectOptions): (target: LateTarget<TTarget>) => Promise<T>
     /**
      * Same resolution as {@link inject}, as a cold stream: one `next`, then `complete`. Unsubscribe
      * cancels (not an error).
@@ -130,7 +131,7 @@ export interface Application<THost extends Host = Host, TTarget = unknown> {
      * @returns A function that takes the injection target.
      */
     inject$<K extends string>(
-        token: K,
+        token: K & UnbrandedTokenName,
         options?: InjectOptions,
     ): (target: LateTarget<TTarget>) => Observable<RegisteredService<K>>
     /**
@@ -140,7 +141,7 @@ export interface Application<THost extends Host = Host, TTarget = unknown> {
      * @param options - The injection options.
      * @returns A function that takes the injection target.
      */
-    inject$<T>(token: string, options?: InjectOptions): (target: LateTarget<TTarget>) => Observable<T>
+    inject$<T>(token: TokenLike<T> | UnbrandedTokenName, options?: InjectOptions): (target: LateTarget<TTarget>) => Observable<T>
     /**
      * Collect every `multi: true` provider along the scope chain (never used by single-value `inject`).
      *
@@ -160,7 +161,7 @@ export interface Application<THost extends Host = Host, TTarget = unknown> {
      * @returns A function that takes the injection target.
      */
     injectAll<K extends string>(
-        token: K,
+        token: K & UnbrandedTokenName,
         options?: InjectAllOptions,
     ): (target: LateTarget<TTarget>) => Promise<RegisteredService<K>[]>
     /**
@@ -170,7 +171,7 @@ export interface Application<THost extends Host = Host, TTarget = unknown> {
      * @param options - The injection options.
      * @returns A function that takes the injection target.
      */
-    injectAll<T>(token: string, options?: InjectAllOptions): (target: LateTarget<TTarget>) => Promise<T[]>
+    injectAll<T>(token: TokenLike<T> | UnbrandedTokenName, options?: InjectAllOptions): (target: LateTarget<TTarget>) => Promise<T[]>
     /**
      * Same as {@link injectAll} as a cold one-shot stream. Unsubscribe cancels.
      *
@@ -190,7 +191,7 @@ export interface Application<THost extends Host = Host, TTarget = unknown> {
      * @returns A function that takes the injection target.
      */
     injectAll$<K extends string>(
-        token: K,
+        token: K & UnbrandedTokenName,
         options?: InjectAllOptions,
     ): (target: LateTarget<TTarget>) => Observable<RegisteredService<K>[]>
     /**
@@ -201,7 +202,7 @@ export interface Application<THost extends Host = Host, TTarget = unknown> {
      * @returns A function that takes the injection target.
      */
     injectAll$<T>(
-        token: string,
+        token: TokenLike<T> | UnbrandedTokenName,
         options?: InjectAllOptions,
     ): (target: LateTarget<TTarget>) => Observable<T[]>
     /**
@@ -271,18 +272,17 @@ class ApplicationImpl<THost extends Host, TTarget> implements Application<THost,
     readonly ports: ApplicationPorts
     readonly limits: ApplicationLimits
     readonly sessions = new Map<Host, SessionRuntime<any>>()
-    readonly keyed = new Map<string, SessionRuntime<any>>()
-    readonly singletons = new Map<ProviderCacheKey, CacheSlot>()
-    readonly singletonOwners = new Map<TokenLike, SessionRuntime<any>>()
-    readonly singletonRegistrations = new Map<TokenLike, ProviderRegistration>()
-    readonly pending = new Set<PendingRequest>()
+    readonly suspensions = new Suspensions()
+    readonly singletons = new SingletonRegistry()
+    readonly pending = new Set<TrackedPendingRequest>()
     readonly activeSingleProbes = new Map<ContextRequestDetail, SingleProbeState>()
     readonly activeMultiCaptures = new Map<ContextRequestDetail, MultiCaptureState>()
-    readonly suspendedOrder: string[] = []
     released = false
 
+    private readonly keyedSessions = new Map<string, SessionRuntime>()
     private readonly sessionListeners = new Set<() => void>()
     private readonly detachProviderChange: () => void
+    private readonly releaseController = new AbortController()
 
     constructor(options: ApplicationOptions<THost, TTarget>) {
         const { ports, limits } = buildPorts(options)
@@ -293,14 +293,34 @@ class ApplicationImpl<THost extends Host, TTarget> implements Application<THost,
         })
     }
 
+    get releaseSignal(): AbortSignal {
+        return this.releaseController.signal
+    }
+
     registerSession(session: SessionRuntime<any>): void {
         this.sessions.set(session.adapterHost, session)
+        if (session.token !== null) {
+            this.keyedSessions.set(session.token, session)
+        }
         this.notifySessionsChanged()
+    }
+
+    sessionByKey(token: string): SessionRuntime | undefined {
+        return this.keyedSessions.get(token)
+    }
+
+    rebindSession(session: SessionRuntime, host: Host): void {
+        this.sessions.delete(session.adapterHost)
+        session.rebind(host)
+        this.sessions.set(host, session)
     }
 
     unregisterSession(session: SessionRuntime<any>): void {
         if (this.sessions.get(session.adapterHost) === session) {
             this.sessions.delete(session.adapterHost)
+        }
+        if (session.token !== null && this.keyedSessions.get(session.token) === session) {
+            this.keyedSessions.delete(session.token)
         }
         this.notifySessionsChanged()
     }
@@ -325,10 +345,10 @@ class ApplicationImpl<THost extends Host, TTarget> implements Application<THost,
 
     inject<T>(token: TokenLike<T>, options?: InjectOptions): (target: LateTarget<TTarget>) => Promise<T>
     inject<K extends string>(
-        token: K,
+        token: K & UnbrandedTokenName,
         options?: InjectOptions,
     ): (target: LateTarget<TTarget>) => Promise<RegisteredService<K>>
-    inject<T>(token: string, options?: InjectOptions): (target: LateTarget<TTarget>) => Promise<T>
+    inject<T>(token: TokenLike<T> | UnbrandedTokenName, options?: InjectOptions): (target: LateTarget<TTarget>) => Promise<T>
     inject(
         token: TokenLike<any> | string,
         options?: InjectOptions,
@@ -339,10 +359,10 @@ class ApplicationImpl<THost extends Host, TTarget> implements Application<THost,
 
     inject$<T>(token: TokenLike<T>, options?: InjectOptions): (target: LateTarget<TTarget>) => Observable<T>
     inject$<K extends string>(
-        token: K,
+        token: K & UnbrandedTokenName,
         options?: InjectOptions,
     ): (target: LateTarget<TTarget>) => Observable<RegisteredService<K>>
-    inject$<T>(token: string, options?: InjectOptions): (target: LateTarget<TTarget>) => Observable<T>
+    inject$<T>(token: TokenLike<T> | UnbrandedTokenName, options?: InjectOptions): (target: LateTarget<TTarget>) => Observable<T>
     inject$(
         token: TokenLike<any> | string,
         options?: InjectOptions,
@@ -355,10 +375,10 @@ class ApplicationImpl<THost extends Host, TTarget> implements Application<THost,
         options?: InjectAllOptions,
     ): (target: LateTarget<TTarget>) => Promise<T[]>
     injectAll<K extends string>(
-        token: K,
+        token: K & UnbrandedTokenName,
         options?: InjectAllOptions,
     ): (target: LateTarget<TTarget>) => Promise<RegisteredService<K>[]>
-    injectAll<T>(token: string, options?: InjectAllOptions): (target: LateTarget<TTarget>) => Promise<T[]>
+    injectAll<T>(token: TokenLike<T> | UnbrandedTokenName, options?: InjectAllOptions): (target: LateTarget<TTarget>) => Promise<T[]>
     injectAll(
         token: TokenLike<any> | string,
         options?: InjectAllOptions,
@@ -372,11 +392,11 @@ class ApplicationImpl<THost extends Host, TTarget> implements Application<THost,
         options?: InjectAllOptions,
     ): (target: LateTarget<TTarget>) => Observable<T[]>
     injectAll$<K extends string>(
-        token: K,
+        token: K & UnbrandedTokenName,
         options?: InjectAllOptions,
     ): (target: LateTarget<TTarget>) => Observable<RegisteredService<K>[]>
     injectAll$<T>(
-        token: string,
+        token: TokenLike<T> | UnbrandedTokenName,
         options?: InjectAllOptions,
     ): (target: LateTarget<TTarget>) => Observable<T[]>
     injectAll$(
@@ -458,27 +478,20 @@ class ApplicationImpl<THost extends Host, TTarget> implements Application<THost,
             return
         }
         this.released = true
+        const reason = new DocumentContextError(
+            'DISPOSED_SESSION',
+            'The application was released before the injection could finish.',
+        )
+        this.releaseController.abort(reason)
         for (const session of [...this.sessions.values()]) {
             session.dispose('explicit')
         }
-        for (const session of [...this.keyed.values()]) {
-            session.dispose('explicit')
-        }
         for (const request of [...this.pending]) {
-            request.reject(
-                new DocumentContextError(
-                    'DISPOSED_SESSION',
-                    'The application was released before the injection could finish.',
-                ),
-            )
+            request.reject(reason)
         }
         this.sessions.clear()
-        this.keyed.clear()
-        this.singletons.clear()
-        this.singletonOwners.clear()
-        this.singletonRegistrations.clear()
+        this.keyedSessions.clear()
         this.pending.clear()
-        this.suspendedOrder.length = 0
         this.sessionListeners.clear()
         this.detachProviderChange()
     }

@@ -128,6 +128,25 @@ describe('injection lifecycle', () => {
         expect(calls).toEqual(['first', 'second'])
     })
 
+    it('[SCOPE #9] 擁有者銷毀後由最早仍存活的 singleton 註冊者接手', async () => {
+        const { app, adapter } = createTestApplication()
+        const mount = (id: number) => app.mount(pipe(
+            createContext({}),
+            provide(singletonToken, () => ({ id }), { lifecycle: 'singleton' }),
+        ))(adapter.createHost())
+        const first = mount(1)
+        const second = mount(2)
+        await Promise.all([first.ready, second.ready])
+        app.dispose(first)
+
+        const third = mount(3)
+        await third.ready
+        const value = await app.inject(singletonToken)(third)
+
+        expect(value).toEqual({ id: 2 })
+        await expect(app.inject(singletonToken)(second)).resolves.toBe(value)
+    })
+
     it('[SCOPE #9][ERR #5] 重複 singleton 的 errors$ 收到 SINGLETON_CONFLICT', async () => {
         const { app, adapter } = createTestApplication()
         const blueprint = pipe(
@@ -329,6 +348,23 @@ describe('injection lifecycle', () => {
         expect(codes).toContain('SINGLETON_CONFLICT')
     })
 
+    it('[SCOPE #9] 共用藍圖的宿主鏈只收集第一個 multi singleton 註冊者', async () => {
+        const { app, adapter } = createTestApplication()
+        const plugin = defineToken<string>('public')('app:shared-plugin')
+        const blueprint = pipe(
+            createContext({}),
+            provide(plugin, () => 'plugin', { lifecycle: 'singleton', multi: true }),
+        )
+        const parent = adapter.createHost()
+        const child = adapter.createHost()
+        child.setParent(parent)
+        const first = app.mount(blueprint)(parent)
+        const second = app.mount(blueprint)(child)
+        await Promise.all([first.ready, second.ready])
+
+        await expect(app.injectAll(plugin)(second)).resolves.toEqual(['plugin'])
+    })
+
     it('[SCOPE #9] multi singleton 佔用後，後註冊的單值工廠不執行', async () => {
         const { app, adapter } = createTestApplication()
         const token = defineToken<string>('public')('app:singleton-mixed')
@@ -507,23 +543,32 @@ describe('injection lifecycle', () => {
         expect(calls).toBe(1)
     })
 
-    it('[SCOPE #10] 拒絕後清快取可重試', async () => {
+    it.each(['scoped', 'singleton'] as const)('[SCOPE #10] %s 拒絕後清快取可重試', async (lifecycle) => {
         const { app, adapter } = createTestApplication()
         let calls = 0
+        const failure = new Error('factory failed')
+        const firstAttempt = Promise.withResolvers<{ id: number }>()
         const blueprint = pipe(
             createContext({}),
             provide(scopedToken, async () => {
                 calls += 1
-                if (calls === 1) {
-                    throw new Error('factory failed')
-                }
-                return { id: calls }
-            }),
+                return calls === 1 ? firstAttempt.promise : { id: calls }
+            }, { lifecycle }),
         )
         const session = app.mount(blueprint)(adapter.createHost())
         await session.ready
 
-        await expect(app.inject(scopedToken)(session)).rejects.toThrow('factory failed')
-        await expect(app.inject(scopedToken)(session)).resolves.toEqual({ id: 2 })
+        const first = app.inject(scopedToken)(session)
+        const second = app.inject(scopedToken)(session)
+        const failures = Promise.all([
+            expect(first).rejects.toBe(failure),
+            expect(second).rejects.toBe(failure),
+        ])
+        firstAttempt.reject(failure)
+        await failures
+
+        const value = await app.inject(scopedToken)(session)
+        expect(value).toEqual({ id: 2 })
+        await expect(app.inject(scopedToken)(session)).resolves.toBe(value)
     })
 })

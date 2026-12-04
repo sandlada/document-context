@@ -67,6 +67,7 @@
 兩種情形：
 
 - **跨宿主**：同一 Application 中，兩個已連線宿主持有同一個 keyed token。後一次 `mount` 拋出。
+- **跨 Document 恢復**：同一 Application 中，已暫停的 keyed 會話只能在上次連線的 Document 恢復。嘗試在另一份 Document 恢復時拋出。
 - **同宿主**：同一元素上已有會話，再次 `mount` 且身分衝突。依 `onConflict` 處理（見 [09-mount-host](./09-mount-host.md) §9.4）。
 
 `onConflict: 'replace'` 與 `'reset'` **只**處理同宿主衝突；跨宿主的 keyed 衝突是硬失敗。
@@ -85,7 +86,7 @@
 
 ### `ERR #7` — `CIRCULAR_DEPENDENCY`
 
-`uses` 圖有環時，環上的工廠**不執行**，`ready` 拒絕。動態等待繞回自己時同理。
+`uses` 圖有環時，環上的工廠**不執行**，`ready` 拒絕。透過工廠參數的 `inject` 新增等待關係而形成環時，該次注入拒絕。若工廠在初始化中等待這次注入，錯誤也會使初始化失敗。見 [04-promise-lazy](./04-promise-lazy.md) §4.3。
 
 ### `ERR #8` — `DISPOSED_SESSION`
 

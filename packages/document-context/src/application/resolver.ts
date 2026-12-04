@@ -11,7 +11,7 @@ import type { FactoryTools, ProviderRegistration } from '../domain/model/bluepri
 import type { ContextRequestDetail } from '../domain/ports/scope-transport'
 import { contextRequestSource } from '../domain/ports/scope-transport'
 import type { Host } from '../domain/model/session'
-import type { TokenLike } from '../domain/model/token'
+import { assertResolvableToken, type TokenLike } from '../domain/model/token'
 import type {
     ApplicationRuntime,
     MultiCaptureGroup,
@@ -19,7 +19,7 @@ import type {
     SingleProbeState,
 } from './context'
 import type { SessionRuntime } from './session'
-import { cacheFor, cacheKey, isWinningSingleton } from './scopes/lifecycle'
+import { waitForProvider, type ProviderWait } from './scopes/provider-waits'
 
 /** A provider group of one host, used by `injectAll`. */
 export interface MultiGroup {
@@ -115,7 +115,7 @@ export function locateSingle(
     if (origin !== null) {
         const own = lastSingleRegistration(origin, token)
         if (own !== undefined) {
-            const owned = singletonWinner(runtime, origin, own)
+            const owned = runtime.singletons.resolveSingle(origin, own)
             if (
                 owned !== undefined &&
                 (owned.session.status === 'active' || owned.session === origin)
@@ -151,7 +151,7 @@ export function locateSingle(
         if (registration === undefined) {
             continue
         }
-        const owned = singletonWinner(runtime, session, registration)
+        const owned = runtime.singletons.resolveSingle(session, registration)
         if (owned === undefined) {
             continue
         }
@@ -246,7 +246,7 @@ export function findInFlightMultiGroups(
                 registration.token === token &&
                 registration.multi &&
                 session.resolving.has(registration) &&
-                isWinningSingleton(runtime, registration),
+                runtime.singletons.accepts(session, registration),
         )
         if (registrations.length === 0) {
             continue
@@ -254,40 +254,6 @@ export function findInFlightMultiGroups(
         groups.push({ session, registrations })
     }
     return groups
-}
-
-/**
- * A singleton is owned by the first session that registered it.
- *
- * A later registration is ignored at resolution time, not only reported on `errors$`.
- *
- * @param runtime - The application runtime.
- * @param session - The session that holds the registration we found.
- * @param registration - The registration.
- * @returns The registration that is allowed to produce the value.
- */
-function singletonWinner(
-    runtime: ApplicationRuntime,
-    session: SessionRuntime<any>,
-    registration: ProviderRegistration,
-): { session: SessionRuntime<any>; registration: ProviderRegistration } | undefined {
-    if (registration.lifecycle !== 'singleton') {
-        return { session, registration }
-    }
-    const winner = runtime.singletonRegistrations.get(registration.token)
-    const owner = runtime.singletonOwners.get(registration.token)
-    if (winner === undefined || owner === undefined) {
-        return { session, registration }
-    }
-    if (winner === registration) {
-        return { session: owner, registration }
-    }
-    // A multi singleton owns the token. It does not answer single-value inject, and a later
-    // single-value registration must not run its factory.
-    if (winner.multi) {
-        return undefined
-    }
-    return { session: owner, registration: winner }
 }
 
 /**
@@ -328,7 +294,7 @@ export function locateMulti(
             (registration) =>
                 registration.token === token &&
                 registration.multi &&
-                isWinningSingleton(runtime, registration),
+                runtime.singletons.accepts(session, registration),
         )
         if (registrations.length === 0) {
             continue
@@ -447,7 +413,7 @@ export function collectInterleavedMultiGroups(
             (registration) =>
                 registration.token === token &&
                 registration.multi &&
-                isWinningSingleton(runtime, registration) &&
+                runtime.singletons.accepts(session, registration) &&
                 (isOriginOrActive ||
                     (session.resolving.has(registration) && joinsInFlight(session, registration))),
         )
@@ -612,6 +578,7 @@ export function probeForeignBeforeLocal(
  * @param matchedSession - The session on `from`'s ancestor chain where the token was declared.
  * @param registration - The local provider registration.
  * @param token - The requested token.
+ * @param requestedBy - The provider waiting on this dependency, when applicable.
  * @returns The resolved value.
  */
 export function resolveSingleCandidate(
@@ -621,6 +588,7 @@ export function resolveSingleCandidate(
     matchedSession: SessionRuntime<any>,
     registration: ProviderRegistration,
     token: TokenLike,
+    requestedBy?: ProviderWait,
 ): Promise<unknown> {
     if (matchedSession.adapterHost !== from) {
         const probe = probeForeignBeforeLocal(runtime, from, matchedSession, token)
@@ -628,7 +596,7 @@ export function resolveSingleCandidate(
             return Promise.resolve(probe.value)
         }
     }
-    return resolveProviderValue(runtime, session, registration)
+    return resolveProviderValue(runtime, session, registration, requestedBy)
 }
 
 const factoryMarkers = new WeakMap<ProviderRegistration, string>()
@@ -739,53 +707,43 @@ function disposalError(session: SessionRuntime<any>): DocumentContextError {
  * @param runtime - The application runtime.
  * @param session - The session the registration belongs to.
  * @param registration - The registration.
+ * @param requestedBy - The provider waiting on this dependency, when applicable.
  * @returns The value.
  */
 export function resolveProviderValue(
     runtime: ApplicationRuntime,
     session: SessionRuntime<any>,
     registration: ProviderRegistration,
+    requestedBy?: ProviderWait,
 ): Promise<unknown> {
     if (session.abortSignal.aborted) {
         return Promise.reject(disposalError(session))
     }
-    return followSessionAbort(session, produceProviderValue(runtime, session, registration))
+    const resolve = (): Promise<unknown> => followSessionAbort(
+        session, produceProviderValue(runtime, session, registration, requestedBy === undefined),
+    )
+    return requestedBy === undefined
+        ? resolve()
+        : waitForProvider(requestedBy, session.providerWait(registration), resolve)
 }
 
 async function produceProviderValue(
     runtime: ApplicationRuntime,
     session: SessionRuntime<any>,
     registration: ProviderRegistration,
+    checkLegacyStack: boolean,
 ): Promise<unknown> {
     if (registration.lifecycle === 'transient' || registration.lifecycle === 'prototype') {
-        return runFactory(runtime, session, registration)
+        return runFactory(runtime, session, registration, checkLegacyStack)
     }
-    const cache = cacheFor(runtime, session, registration.lifecycle)
-    const key = cacheKey(registration)
-    let slot = cache.get(key)
-    if (slot === undefined) {
-        slot = { resolved: false }
-        cache.set(key, slot)
-    }
-    if (slot.resolved) {
-        return slot.value
-    }
-    if (slot.promise === undefined) {
-        const promise = runFactory(runtime, session, registration)
-        slot.promise = promise
-        void promise.catch(() => {
-            if (cache.get(key) === slot) {
-                cache.delete(key)
-            }
-        })
-    } else if (session.resolving.has(registration) && factoryIsAncestor(registration)) {
+    if (checkLegacyStack && session.resolving.has(registration) && factoryIsAncestor(registration)) {
         throw new DocumentContextError(
             'CIRCULAR_DEPENDENCY',
             `Circular dependency detected for token "${tokenName(registration.token)}".`,
             { details: { token: tokenName(registration.token) } },
         )
     }
-    return slot.promise
+    return session.providerCache.resolve(registration, () => runFactory(runtime, session, registration, checkLegacyStack))
 }
 
 async function resolveDeclaredUses(
@@ -796,7 +754,7 @@ async function resolveDeclaredUses(
     try {
         const resolved = new Map<TokenLike, unknown>()
         for (const used of registration.uses) {
-            resolved.set(used, await resolveUsedValue(runtime, session, used))
+            resolved.set(used, await resolveUsedValue(runtime, session, used, session.providerWait(registration)))
         }
         session.usedValues.set(registration, resolved)
         return resolved
@@ -809,12 +767,13 @@ async function runFactory(
     runtime: ApplicationRuntime,
     session: SessionRuntime<any>,
     registration: ProviderRegistration,
+    checkLegacyStack: boolean,
 ): Promise<unknown> {
     const token = registration.token
     if (session.resolving.has(registration)) {
         const overlappingFactory =
             (registration.lifecycle === 'transient' || registration.lifecycle === 'prototype')
-            && !factoryIsAncestor(registration)
+            && (!checkLegacyStack || !factoryIsAncestor(registration))
         if (!overlappingFactory) {
             throw new DocumentContextError(
                 'CIRCULAR_DEPENDENCY',
@@ -825,6 +784,7 @@ async function runFactory(
     }
     session.resolving.add(registration)
     session.resolvingDepth.set(registration, (session.resolvingDepth.get(registration) ?? 0) + 1)
+    let running = true
     try {
         const cached = session.usedValues.get(registration)
         let resolved: Map<TokenLike, unknown>
@@ -842,6 +802,14 @@ async function runFactory(
         }
         const tools: FactoryTools = {
             session,
+            inject: async <U>(requested: TokenLike<U>): Promise<U> => {
+                assertResolvableToken(requested)
+                if (session.abortSignal.aborted) {
+                    throw disposalError(session)
+                }
+                const source = running ? session.providerWait(registration) : undefined
+                return await followSessionAbort(session, resolveUsedValue(runtime, session, requested, source)) as U
+            },
             use: <U>(requested: TokenLike<U>): U => {
                 if (!resolved.has(requested)) {
                     throw new DocumentContextError(
@@ -865,6 +833,7 @@ async function runFactory(
         }
         return await run()
     } finally {
+        running = false
         const depth = (session.resolvingDepth.get(registration) ?? 1) - 1
         if (depth <= 0) {
             session.resolvingDepth.delete(registration)
@@ -892,7 +861,7 @@ function nearestStartingProvider(
         if (current !== undefined && current !== session && current.status === 'starting') {
             const registration = lastSingleRegistration(current, token)
             if (registration !== undefined) {
-                const owned = singletonWinner(runtime, current, registration)
+                const owned = runtime.singletons.resolveSingle(current, registration)
                 if (
                     owned !== undefined &&
                     (owned.session.status === 'starting' || owned.session.status === 'active')
@@ -925,6 +894,7 @@ function nearestStartingProvider(
  * @param runtime - The application runtime.
  * @param session - The session that declares the dependency.
  * @param token - The declared token.
+ * @param requestedBy - The provider waiting on this dependency, when applicable.
  * @returns The value.
  * @throws A `DocumentContextError` with code `UNKNOWN_SERVICE` when the token cannot be resolved.
  */
@@ -932,12 +902,13 @@ export async function resolveUsedValue(
     runtime: ApplicationRuntime,
     session: SessionRuntime<any>,
     token: TokenLike,
+    requestedBy?: ProviderWait,
 ): Promise<unknown> {
     const own = lastSingleRegistration(session, token)
     if (own !== undefined) {
-        const owned = singletonWinner(runtime, session, own)
+        const owned = runtime.singletons.resolveSingle(session, own)
         if (owned !== undefined) {
-            return resolveProviderValue(runtime, owned.session, owned.registration)
+            return resolveProviderValue(runtime, owned.session, owned.registration, requestedBy)
         }
     }
     const starting = nearestStartingProvider(runtime, session, token)
@@ -949,6 +920,7 @@ export async function resolveUsedValue(
             starting.matchedSession,
             starting.registration,
             token,
+            requestedBy,
         )
     }
     const location = locateSingle(runtime, session.adapterHost, token, session)
@@ -960,6 +932,7 @@ export async function resolveUsedValue(
             location.matchedSession,
             location.registration,
             token,
+            requestedBy,
         )
     }
     if (location.kind === 'foreign' || !runtime.ports.host.scope.authoritative) {
@@ -1009,7 +982,7 @@ function isUsedResolvable(
 ): boolean {
     const own = lastSingleRegistration(session, token)
     if (own !== undefined) {
-        const owned = singletonWinner(runtime, session, own)
+        const owned = runtime.singletons.resolveSingle(session, own)
         if (
             owned !== undefined &&
             (owned.session.status === 'active' || owned.session.status === 'starting')
@@ -1029,7 +1002,7 @@ function isUsedResolvable(
         ) {
             const ancestorSingle = lastSingleRegistration(ancestor, token)
             if (ancestorSingle !== undefined) {
-                const owned = singletonWinner(runtime, ancestor, ancestorSingle)
+                const owned = runtime.singletons.resolveSingle(ancestor, ancestorSingle)
                 if (
                     owned !== undefined &&
                     (owned.session.status === 'active' || owned.session.status === 'starting')
@@ -1113,7 +1086,7 @@ export function createRequestHandler(
                 (registration) =>
                     registration.token === token &&
                     registration.multi &&
-                    isWinningSingleton(runtime, registration),
+                    runtime.singletons.accepts(session, registration),
             )
             const capture = runtime.activeMultiCaptures.get(detail)
             if (capture !== undefined) {
@@ -1138,11 +1111,11 @@ export function createRequestHandler(
         if (registration === undefined) {
             return
         }
-        const owned = singletonWinner(runtime, session, registration)
-        if (owned === undefined || owned.session !== session) {
+        const owned = runtime.singletons.resolveSingle(session, registration)
+        if (owned === undefined || owned.session.status !== 'active') {
             return
         }
-        detail.callback(resolveProviderValue(runtime, session, owned.registration))
+        detail.callback(resolveProviderValue(runtime, owned.session, owned.registration))
         detail.resolved = true
     }
 }

@@ -135,6 +135,112 @@ describe('mount', () => {
         expect(session.status).toBe('disposed')
     })
 
+    it('[LC #2][LC #5] 恢復時等待未完成的 eager 依賴，再執行首次 onMount', async () => {
+        const { app, adapter } = createTestApplication()
+        const host = adapter.createHost()
+        const started = Promise.withResolvers<void>()
+        const gate = Promise.withResolvers<number>()
+        const order: string[] = []
+        const blueprint = pipe(
+            createContext({}),
+            provide(eagerToken, async () => {
+                started.resolve()
+                const value = await gate.promise
+                order.push('first eager')
+                return value
+            }, { eager: true }),
+            provide(counterToken, () => {
+                order.push('second eager')
+                return 2
+            }, { eager: true }),
+            onMount(() => { order.push('mount') }),
+        )
+        const session = app.mount(blueprint, { token: 'app:resume-eager' })(host)
+        await started.promise
+        adapter.setConnected(host, false)
+        await adapter.clock.flushMicrotasks()
+        await session.ready
+
+        const resumed = Promise.withResolvers<void>()
+        session.lifecycle$.subscribe(({ type }) => {
+            if (type === 'resumed') resumed.resolve()
+        })
+        expect(app.mount(blueprint, { token: 'app:resume-eager' })(adapter.createHost())).toBe(session)
+        gate.resolve(1)
+        await resumed.promise
+
+        expect(order).toEqual(['first eager', 'second eager', 'mount'])
+        app.release()
+    })
+
+    it('[LC #6] 恢復時再次斷線仍受 TTL 約束，即使 eager 尚未完成', async () => {
+        const { app, adapter, clock } = createTestApplication()
+        const started = Promise.withResolvers<void>()
+        const gate = Promise.withResolvers<number>()
+        try {
+            const old = adapter.createHost()
+            const next = adapter.createHost()
+            const options = { token: 'app:eager-resume-ttl', suspensionTtlMs: 20 }
+            const blueprint = pipe(createContext({}), provide(eagerToken, () => {
+                started.resolve()
+                return gate.promise
+            }, { eager: true }))
+            const session = app.mount(blueprint, options)(old)
+            await started.promise
+            adapter.setConnected(old, false)
+            await clock.flushMicrotasks()
+            await session.ready
+            expect(app.mount(blueprint, options)(next)).toBe(session)
+
+            adapter.setConnected(next, false)
+            await clock.flushMicrotasks()
+            clock.advance(20)
+
+            expect(session.status).toBe('disposed')
+        } finally {
+            gate.resolve(1)
+            app.release()
+        }
+    })
+
+    it('[LC #2] 暫停期間既有 eager 可結束，後續 eager 等宿主恢復', async () => {
+        const { app, adapter, clock } = createTestApplication()
+        const started = Promise.withResolvers<void>()
+        const gate = Promise.withResolvers<number>()
+        const order: string[] = []
+        try {
+            const old = adapter.createHost()
+            const options = { token: 'app:pause-eager' }
+            const blueprint = pipe(
+                createContext({}),
+                provide(eagerToken, () => { started.resolve(); return gate.promise }, { eager: true }),
+                provide(counterToken, () => { order.push('second eager'); return 2 }, { eager: true }),
+            )
+            const session = app.mount(blueprint, options)(old)
+            await started.promise
+            adapter.setConnected(old, false)
+            await clock.flushMicrotasks()
+            await session.ready
+            gate.resolve(1)
+            // Flush native promise continuations as well as the port's own queue.
+            for (let turn = 0; turn < 12; turn += 1) {
+                await clock.flushMicrotasks()
+            }
+            expect(order).toEqual([])
+
+            const resumed = Promise.withResolvers<void>()
+            session.lifecycle$.subscribe(({ type }) => {
+                if (type === 'resumed') resumed.resolve()
+            })
+            expect(app.mount(blueprint, options)(adapter.createHost())).toBe(session)
+            await resumed.promise
+
+            expect(order).toEqual(['second eager'])
+        } finally {
+            app.release()
+        }
+    })
+
     it('[LC #13] reset 以舊當前狀態作種子且順序不變', async () => {
         const { app, adapter } = createTestApplication()
         const host = adapter.createHost()
@@ -230,6 +336,17 @@ describe('mount', () => {
         await expect(session.ready).rejects.toThrow('cancelled by the caller')
         expect(session.status).toBe('disposed')
         expect(events).toEqual([])
+    })
+
+    it('[API #16] 保留明確傳入的 null 取消原因', async () => {
+        const { app, adapter } = createTestApplication()
+        const controller = new AbortController()
+        controller.abort(null)
+
+        const session = app.mount(createContext({}), { signal: controller.signal })(adapter.createHost())
+
+        await expect(session.ready).rejects.toBeNull()
+        expect(session.status).toBe('disposed')
     })
 
     it('[API #17][ERR #4] 跨宿主同 keyed token 拋 KEYED_CONFLICT', async () => {

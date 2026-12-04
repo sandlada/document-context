@@ -1,3 +1,4 @@
+import { filter, firstValueFrom } from 'rxjs'
 import { describe, expect, it } from 'vitest'
 import { createContext, pipe } from '../../domain/model/blueprint'
 import { defineToken } from '../../domain/model/token'
@@ -11,6 +12,89 @@ interface CounterState {
 }
 
 describe('resume', () => {
+    it('[API #17][ERR #4] 恢復中的已連線宿主仍持有 keyed token', async () => {
+        const { app, adapter } = createTestApplication()
+        const resume = Promise.withResolvers<void>()
+        const blueprint = pipe(createContext({ count: 1 }), onResume(() => resume.promise))
+        const options = { token: 'app:resume-conflict', onConflict: 'replace' } as const
+        const first = adapter.createHost()
+        const session = app.mount(blueprint, options)(first)
+        await session.ready
+
+        adapter.setConnected(first, false)
+        await adapter.clock.flushMicrotasks()
+        const second = adapter.createHost()
+        expect(app.mount(blueprint, options)(second)).toBe(session)
+        expect(session.status).toBe('suspended')
+
+        expect(() => app.mount(blueprint, options)(adapter.createHost())).toThrow(
+            expect.objectContaining({ code: 'KEYED_CONFLICT' }),
+        )
+
+        resume.resolve()
+        await adapter.clock.flushMicrotasks()
+        expect(app.sessionAt(second)).toBe(session)
+    })
+
+    it('[LC #5][LC #6] 在 suspended 通知中立即恢復會取消此次 TTL', async () => {
+        const { app, adapter } = createTestApplication()
+        const blueprint = createContext({ count: 1 })
+        const options = { token: 'app:resume-in-event', suspensionTtlMs: 10 }
+        const first = adapter.createHost()
+        const second = adapter.createHost()
+        const session = app.mount(blueprint, options)(first)
+        await session.ready
+
+        const resumed = Promise.withResolvers<typeof session>()
+        session.lifecycle$.subscribe((event) => {
+            if (event.type === 'suspended') {
+                resumed.resolve(app.mount(blueprint, options)(second))
+            }
+        })
+        adapter.setConnected(first, false)
+        await adapter.clock.flushMicrotasks()
+
+        await expect(resumed.promise).resolves.toBe(session)
+        adapter.clock.advance(10)
+        expect(session.status).toBe('active')
+        expect(app.sessionAt(second)).toBe(session)
+    })
+
+    it('[LC #5][LC #8] 在 onSuspend 中重新掛載會等鉤子落定再恢復', async () => {
+        const { app, adapter } = createTestApplication()
+        const gate = Promise.withResolvers<void>()
+        const order: string[] = []
+        const first = adapter.createHost()
+        const second = adapter.createHost()
+        const options = { token: 'app:remount-in-hook' }
+        const remounted = Promise.withResolvers<unknown>()
+        const blueprint = pipe(
+            createContext({ count: 1 }),
+            onSuspend(() => {
+                remounted.resolve(app.mount(blueprint, options)(second))
+                return gate.promise.then(() => {
+                    order.push('suspend')
+                })
+            }),
+            onResume(() => {
+                order.push('resume')
+            }),
+        )
+        const session = app.mount(blueprint, options)(first)
+        await session.ready
+
+        adapter.setConnected(first, false)
+        await adapter.clock.flushMicrotasks()
+
+        await expect(remounted.promise).resolves.toBe(session)
+        expect(order).toEqual([])
+        const resumed = firstValueFrom(session.lifecycle$.pipe(filter((event) => event.type === 'resumed')))
+        gate.resolve()
+        await resumed
+        expect(order).toEqual(['suspend', 'resume'])
+        expect(app.sessionAt(second)).toBe(session)
+    })
+
     it('[LC #5] TTL 內同 token 回到新宿主可恢復且狀態保留', async () => {
         const { app, adapter } = createTestApplication()
         const blueprint = pipe(
@@ -340,6 +424,24 @@ describe('resume', () => {
         expect(oldest.status).toBe('disposed')
         expect(reasons).toEqual(['cap'])
         expect(newer.status).toBe('suspended')
+    })
+
+    it('[LC #7] pinned 會話不佔用暫停名額', async () => {
+        const { app, adapter } = createTestApplication({ limits: { maxSuspendedSessions: 1 } })
+        const pinnedHost = adapter.createHost()
+        const timedHost = adapter.createHost()
+        const blueprint = createContext({ count: 0 })
+        const pinned = app.mount(blueprint, { token: 'app:pinned-cap', retention: 'pinned' })(pinnedHost)
+        const timed = app.mount(blueprint, { token: 'app:timed-cap' })(timedHost)
+        await Promise.all([pinned.ready, timed.ready])
+
+        adapter.setConnected(pinnedHost, false)
+        await adapter.clock.flushMicrotasks()
+        adapter.setConnected(timedHost, false)
+        await adapter.clock.flushMicrotasks()
+
+        expect(pinned.status).toBe('suspended')
+        expect(timed.status).toBe('suspended')
     })
 
     it('[LC #7] 暫停上限不跨 Application 合併計數', async () => {

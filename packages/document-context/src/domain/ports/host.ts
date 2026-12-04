@@ -18,6 +18,14 @@ import type { ScopeTransportPort } from './scope-transport'
  */
 export interface ConnectivityPort {
     /**
+     * Identify a host's connection environment when it has an owner (the Document in the DOM).
+     * Keyed recovery must stay in the environment where the host was last connected.
+     *
+     * @param host - The host to inspect.
+     * @returns The owner identity, or `undefined` when the adapter has no owner boundary.
+     */
+    ownerOf?(host: Host): object | undefined
+    /**
      * The current connectivity of a host.
      *
      * @param host - The host to inspect.

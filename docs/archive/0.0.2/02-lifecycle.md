@@ -73,7 +73,7 @@ onResume((session) => {
 })
 ```
 
-若會話在 `starting` 就進了 `suspended`（keyed，宿主在初始化完成前離開），首次 `onResume` 先跑當初跳過的 `onMount`，再跑 `onResume`。
+若 keyed 會話在 `starting` 就進了 `suspended`，`ready` 可以先完成。已開始的 eager 工廠可以繼續，尚未開始的 eager 工廠等宿主恢復後接著執行。首次恢復等待這些工廠完成，再跑當初跳過的 `onMount` 與 `onResume`。eager 初始化在此時失敗，會話銷毀且不發布恢復事件。
 
 `onMount` 拋錯或拒絕：`ready` 拒絕，已註冊的清理會執行，會話 `disposed`，不送出 `active`。其他鉤子拋錯只進 `errors$`。
 

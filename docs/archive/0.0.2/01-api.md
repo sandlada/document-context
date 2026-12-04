@@ -98,6 +98,7 @@ interface ProvideOptions {
 type Factory<T> = (tools: {
     readonly session: Session
     readonly use: <U>(token: Token<U>) => U
+    readonly inject: <U>(token: Token<U>) => Promise<U>
 }) => T | Promise<T>
 ```
 
@@ -148,7 +149,7 @@ const theme = await inject<'dark' | 'light'>('app:theme')(element)
 
 注入目標是 `Element`（瀏覽器）、`Session`，或 `Host`（同一 Application 內部的宿主表徵）。公共面不要求呼叫者自備 `Host`——它是領域層的內部介面，實作細節留給 `HostAdapter`；根入口 `.` 預先綁定 DOM 宿主（含 pre-wired `createApplication`），進階多實例測試與自訂介面才使用 `@sandlada/document-context/application`。
 
-動態依賴仍然用 `inject`：token 要到執行時才知道，或依賴在祖先會話上、藍圖寫不出來。動態路徑的規則見 [04-promise-lazy.md](./04-promise-lazy.md)。
+token 要到執行時才知道時，工廠用其參數上的 `inject(token)`。它沿該工廠所屬會話的作用域解析單值，並追蹤同一 Application 內跨異步回呼的依賴環。一般呼叫者仍用 `inject(token)(target)`。見 [04-promise-lazy.md](./04-promise-lazy.md) §4.3。
 
 同一藍圖裡，同一個單值 token 後註冊的覆蓋先註冊的。`multi: true` 則累加。
 

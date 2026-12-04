@@ -12,10 +12,11 @@ import { DocumentContextError } from '../../domain/model/errors'
 import { isSession, type Host, type LateTarget } from '../../domain/model/session'
 import type { TokenLike } from '../../domain/model/token'
 import { assertResolvableToken } from '../../domain/model/token'
-import type { ApplicationRuntime, InjectDirection, PendingRequest } from '../context'
+import type { ApplicationRuntime, InjectDirection } from '../context'
 import type { SessionRuntime } from '../session'
 import { assertOwnedSession } from '../application/isolation'
 import { createPendingRequest, retryPendingRequest } from '../pending'
+import { followInjectionTarget } from '../injection-target'
 import { resolveCapturedMultiGroups } from '../multi-resolve'
 import { collectInterleavedMultiGroups } from '../resolver'
 import { completeOnUnsubscribe } from './complete-on-unsubscribe'
@@ -90,14 +91,13 @@ export function beginInjectAll<TTarget = unknown>(
 
     const groups = collectInterleavedMultiGroups(runtime, host, token, origin, true)
     if (groups.length > 0) {
-        return {
-            promise: resolveCapturedMultiGroups(runtime, groups, direction),
-            cancel: () => undefined,
-        }
+        return followInjectionTarget(runtime, { host, origin, wait },
+            resolveCapturedMultiGroups(runtime, groups, direction),
+        )
     }
-    if (origin !== null && !wait) {
+    if (origin !== null && (!wait || host.kind === 'server')) {
         // A session target never grows new registrations: an empty result is final
-        // unless the caller asked to wait for a provider that may appear later.
+        // unless a browser caller asked to wait for a provider that may appear later.
         return {
             promise: Promise.resolve([]),
             cancel: () => undefined,
@@ -110,7 +110,7 @@ export function beginInjectAll<TTarget = unknown>(
         resolveFn = resolve
         rejectFn = reject
     })
-    let pending: PendingRequest
+    let pending: ReturnType<typeof createPendingRequest>
     try {
         pending = createPendingRequest(runtime, {
             token,

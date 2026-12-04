@@ -65,7 +65,7 @@ sequenceDiagram
 2. 事件沿 **composed 祖先鏈**向上冒泡（含 shadow 邊界）。
 3. 路徑上 **`active`** 且註冊了該 token 的宿主監聽器呼叫 `detail.callback(value)`。
 4. **單值**（`multi: false`）：第一個有效回應後把 `detail.resolved` 設為 `true`，後續提供者看到它就跳過（nearest-wins 與 [03-dom.md](./03-dom.md) 作用域一致）。
-5. **多值**（`multi: true`）：不回應、不設 `resolved`，讓事件繼續冒泡收集；`injectAll` 按 [04-promise-lazy.md](./04-promise-lazy.md) §4.5 的 `direction` 排序合併。
+5. **多值**（`multi: true`）：符合的多值提供者依序呼叫 `callback`，保留冒泡供其他提供者回答；`injectAll` 按 [04-promise-lazy.md](./04-promise-lazy.md) §4.5 的 `direction` 排序合併。
 
 只有 **`active`** 會話回答。`starting` 與 `suspended` **不**回答 `context-request`。
 
@@ -76,6 +76,8 @@ sequenceDiagram
 ### 10.1.2 `context-mount` 的傳遞
 
 會話**每次**進入 **`active`**（`onMount` 與初始化按 [02-lifecycle.md](./02-lifecycle.md) 跑完）後，在**該會話的宿主元素**上派發 `context-mount`。**恢復**（`suspended → active`）時**再派發一次**——沒有它，暫停期間累積的 pending `inject` 永遠醒不來。
+
+`lifecycle$` 的回呼若同步銷毀會話，該次啟用不再派發 `context-mount`。
 
 用途：
 

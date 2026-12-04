@@ -31,7 +31,6 @@ export { sessionAt, sessionStream } from './api/session-stream'
 export type {
     ApplicationLimits,
     ApplicationPorts,
-    CacheSlot,
     InjectDirection,
     PendingRequest,
 } from './context'

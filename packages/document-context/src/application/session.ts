@@ -16,18 +16,22 @@ import { createStateStream, type StateStream } from './streams/state'
 import { createErrorStream, type ErrorStream } from './streams/errors'
 import { createLifecycleStream, type LifecycleStream } from './streams/lifecycle'
 import { runCleanups, runDisposeHooks, runHooks } from './lifecycle/hooks'
-import { createRequestHandler } from './resolver'
-import { releaseSingletons } from './scopes/lifecycle'
-import type { ApplicationRuntime, CacheSlot, ProviderCacheKey } from './context'
+import type { KeyedTransition } from './lifecycle/resume'
+import type { KeyedSession } from './lifecycle/suspensions'
+import { assertUsesResolvable, createRequestHandler, detectUsesCycle, resolveProviderValue } from './resolver'
+import { ProviderCache } from './scopes/provider-cache'
+import type { ProviderWait } from './scopes/provider-waits'
+import type { ApplicationRuntime } from './context'
 
-/** Mount options that the session needs to remember. */
-export interface SessionRuntimeOptions {
-    /** The keyed identity of the session, or `null` for anonymous sessions. */
-    readonly token: string | null
-    /** How long a suspended session may wait for resuscitation. */
-    readonly suspensionTtlMs: number
-    /** Whether the session is pinned: immune to TTL and to the suspension cap. */
-    readonly pinned: boolean
+type ProviderPreparationStage =
+    | { kind: 'idle' }
+    | { kind: 'waiting'; done: Promise<void> }
+    | { kind: 'failed'; error: unknown }
+
+interface ProviderPreparation {
+    readonly eager: readonly ProviderRegistration[]
+    next: number
+    stage: ProviderPreparationStage
 }
 
 /**
@@ -40,8 +44,8 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
     readonly blueprint: Blueprint<S>
     /** Aborts when the session is disposed. */
     readonly abortController = new AbortController()
-    /** `scoped` dependency cache. */
-    readonly scopedCache = new Map<ProviderCacheKey, CacheSlot>()
+    /** Cached values of the scoped and singleton providers owned by this session. */
+    readonly providerCache = new ProviderCache()
     /** Registrations whose factory is currently running. Used to detect dependency cycles. */
     readonly resolving = new Set<ProviderRegistration>()
     /**
@@ -63,6 +67,7 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
      * Published before the first await so an overlapping injection shares one creation.
      */
     readonly pendingUses = new Map<ProviderRegistration, Promise<ReadonlyMap<TokenLike, unknown>>>()
+    private readonly providerWaits = new Map<ProviderRegistration, ProviderWait>()
     /** Cleanup callbacks returned by `onMount` hooks. */
     readonly cleanups: (() => void)[] = []
     /** Promises returned by disposal hooks. */
@@ -71,26 +76,24 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
     private readonly runtime: ApplicationRuntime
     private readonly hostFacade: Host
     private rawHost: Host
+    private connectedOwner: object | undefined
     private currentStatus: SessionStatus = 'starting'
-    private readonly tokenName: string | null
-    /** How long a suspended session may wait for resuscitation. */
-    readonly suspensionTtlMs: number
-    /** Whether the session is immune to TTL expiry and to the suspension cap. */
-    readonly pinned: boolean
+    /** Identity and retention of a keyed session. */
+    readonly keyed: KeyedSession | null
+    /** In-flight hooks from a keyed suspend or resume. */
+    keyedTransition: KeyedTransition | undefined
     private readonly stateStream: StateStream<S>
     private readonly errorStream: ErrorStream
     private readonly lifecycleStream: LifecycleStream
     private readonly readyPromise: Promise<void>
     private settleReady: (() => void) | null = null
     private failReady: ((error: unknown) => void) | null = null
-    private disposed = false
-    private disconnected = false
+    private providerPreparation: ProviderPreparation | undefined
     private readonly mountHooks: readonly HookRegistration[]
     private mountHookIndex = 0
     private inFlightMount: Promise<void> | null = null
     private hasMountFailure = false
     private mountFailureError: unknown = undefined
-    private ttlCancel: (() => void) | null = null
     private detachConnectivity: (() => void) | null = null
     private detachRequestHandler: (() => void) | null = null
     private readonly leaveStartingCleanups: (() => void)[] = []
@@ -99,15 +102,14 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
         runtime: ApplicationRuntime,
         blueprint: Blueprint<S>,
         rawHost: Host,
-        options: SessionRuntimeOptions,
+        keyed: KeyedSession | null,
     ) {
         this.runtime = runtime
         this.blueprint = blueprint
         this.mountHooks = blueprint.hooks.filter((hook) => hook.type === 'mount')
         this.rawHost = rawHost
-        this.tokenName = options.token
-        this.suspensionTtlMs = options.suspensionTtlMs
-        this.pinned = options.pinned
+        this.rememberConnectedOwner()
+        this.keyed = keyed
         this.stateStream = createStateStream(blueprint.state)
         this.errorStream = createErrorStream()
         this.lifecycleStream = createLifecycleStream()
@@ -147,6 +149,17 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
         return this.rawHost
     }
 
+    /** Keep the last connected environment across adoption and suspension. */
+    rememberConnectedOwner(): void {
+        this.connectedOwner = this.runtime.ports.host.connectivity.ownerOf?.(this.rawHost)
+    }
+
+    /** Check whether a replacement is in the same environment as the last connected host. */
+    canRecoverOn(host: Host): boolean {
+        const owner = this.runtime.ports.host.connectivity.ownerOf?.(host)
+        return this.connectedOwner === undefined || owner === undefined || this.connectedOwner === owner
+    }
+
     /** The application runtime that owns this session. */
     get owner(): ApplicationRuntime {
         return this.runtime
@@ -154,7 +167,7 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
 
     /** The keyed identity, or `null`. */
     get token(): string | null {
-        return this.tokenName
+        return this.keyed?.token ?? null
     }
 
     /** The current status. */
@@ -206,7 +219,7 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
      * @returns `false` when the session is disposed, `true` otherwise.
      */
     update(updater: (state: S) => S): boolean {
-        if (this.disposed) {
+        if (this.isDisposed) {
             return false
         }
         this.applyUpdate(updater)
@@ -226,6 +239,76 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
     /** Push a non-fatal error into `errors$`. */
     reportError(error: DocumentContextError): void {
         this.errorStream.push(error)
+    }
+
+    /** The dependency node for one registration in this session. */
+    providerWait(registration: ProviderRegistration): ProviderWait {
+        let node = this.providerWaits.get(registration)
+        if (node === undefined) {
+            node = { token: registration.token, dependencies: new Map() }
+            this.providerWaits.set(registration, node)
+        }
+        return node
+    }
+
+    /** Prepare providers in order, sharing work already started before a host change. */
+    prepareProviders(): Promise<void> | undefined {
+        if (!this.canPrepareProviders()) {
+            return undefined
+        }
+        const preparation = this.providerPreparation ??= this.planProviders()
+        if (preparation.stage.kind === 'failed') {
+            throw preparation.stage.error
+        }
+        if (preparation.stage.kind === 'waiting') {
+            return preparation.stage.done.then(() => this.prepareProviders())
+        }
+        if (preparation.next === preparation.eager.length) {
+            return undefined
+        }
+        const done = this.prepareEagerProviders(preparation).then(
+            () => { preparation.stage = { kind: 'idle' } },
+            (error: unknown) => {
+                preparation.stage = { kind: 'failed', error }
+                throw error
+            },
+        )
+        preparation.stage = { kind: 'waiting', done }
+        return done
+    }
+
+    private planProviders(): ProviderPreparation {
+        if (detectUsesCycle(this.blueprint.providers)) {
+            throw new DocumentContextError(
+                'CIRCULAR_DEPENDENCY',
+                'The declared dependencies of this blueprint contain a cycle.',
+            )
+        }
+        assertUsesResolvable(this.runtime, this)
+        return {
+            eager: this.blueprint.providers.filter((registration) => registration.eager),
+            next: 0,
+            stage: { kind: 'idle' },
+        }
+    }
+
+    private canPrepareProviders(): boolean {
+        return !this.isDisposed
+            && (this.status !== 'suspended' || this.keyedTransition?.kind === 'resuming')
+            && this.runtime.ports.host.connectivity.isConnected(this.rawHost)
+    }
+
+    private async prepareEagerProviders(preparation: ProviderPreparation): Promise<void> {
+        while (this.canPrepareProviders()) {
+            const registration = preparation.eager[preparation.next]
+            if (registration === undefined) {
+                return
+            }
+            if (this.runtime.singletons.accepts(this, registration)) {
+                await resolveProviderValue(this.runtime, this, registration)
+            }
+            preparation.next += 1
+        }
     }
 
     /**
@@ -363,29 +446,13 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
     }
 
     /**
-     * Remember that the host was confirmed disconnected during initialization.
-     */
-    markDisconnected(): void {
-        this.disconnected = true
-    }
-
-    /** The session is on a connected host again, so the old disconnect no longer applies. */
-    clearDisconnected(): void {
-        this.disconnected = false
-    }
-
-    /** Whether the host was confirmed disconnected during initialization. */
-    get isDisconnected(): boolean {
-        return this.disconnected
-    }
-
-    /**
      * Bind the session to a different host (keyed resuscitation).
      *
      * @param host - The new adapter host.
      */
     rebind(host: Host): void {
         this.rawHost = host
+        this.rememberConnectedOwner()
     }
 
     /**
@@ -444,21 +511,14 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
             { type: 'active' },
             resumed ? { type: 'resumed' } : { type: 'active' },
         )
+        if (this.isDisposed) {
+            return
+        }
         const scope = this.runtime.ports.host.scope
         scope.declare(this.rawHost, this.declarations())
         this.attachContextRequest()
-        scope.announce(this.rawHost, 'mount', this.tokenName)
+        scope.announce(this.rawHost, 'mount', this.token)
         this.runtime.notifySessionsChanged()
-    }
-
-    /**
-     * Remember the cancellation handle of the suspension timer.
-     *
-     * @param cancel - The cancellation handle.
-     */
-    setSuspensionTimer(cancel: () => void): void {
-        this.ttlCancel?.()
-        this.ttlCancel = cancel
     }
 
     /**
@@ -491,7 +551,7 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
 
     /** Whether the session was disposed. */
     get isDisposed(): boolean {
-        return this.disposed
+        return this.currentStatus === 'disposed'
     }
 
     /**
@@ -500,12 +560,13 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
      * @param reason - Why the session is disposed.
      */
     dispose(reason: DisposalReason): void {
-        if (this.disposed) {
+        if (this.isDisposed) {
             return
         }
         const wasStarting = this.currentStatus === 'starting'
-        this.disposed = true
         this.currentStatus = 'disposed'
+        this.keyedTransition = undefined
+        this.runtime.suspensions.remove(this)
         this.runLeaveStartingCleanups()
         if (wasStarting) {
             this.fail(
@@ -523,26 +584,23 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
         this.abortController.abort(
             new DocumentContextError('DISPOSED_SESSION', 'The session was disposed.'),
         )
-        this.ttlCancel?.()
-        this.ttlCancel = null
         this.detachConnectivity?.()
         this.detachConnectivity = null
         this.detachContextRequest()
 
         const scope = this.runtime.ports.host.scope
         scope.undeclare(this.rawHost)
-        scope.announce(this.rawHost, 'dispose', this.tokenName)
+        scope.announce(this.rawHost, 'dispose', this.token)
 
         this.runtime.unregisterSession(this)
-        releaseSingletons(this.runtime, this)
-        if (this.tokenName !== null) {
-            this.runtime.keyed.delete(this.tokenName)
-            for (let index = this.runtime.suspendedOrder.length - 1; index >= 0; index -= 1) {
-                if (this.runtime.suspendedOrder[index] === this.tokenName) {
-                    this.runtime.suspendedOrder.splice(index, 1)
-                }
-            }
-            this.runtime.ports.host.tokens.remove(this.rawHost, this.tokenName)
+        this.runtime.singletons.remove(this)
+        this.providerCache.clear()
+        for (const wait of this.providerWaits.values()) {
+            wait.dependencies.clear()
+        }
+        this.providerWaits.clear()
+        if (this.token !== null) {
+            this.runtime.ports.host.tokens.remove(this.rawHost, this.token)
         }
 
         // Cleanups first (LIFO), then the dispose hooks (LIFO).

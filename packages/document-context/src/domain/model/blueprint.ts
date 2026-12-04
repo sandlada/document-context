@@ -50,6 +50,17 @@ export interface FactoryTools {
      * cannot be resolved, `ready` rejects with `UNKNOWN_SERVICE`.
      */
     readonly use: <U>(token: TokenLike<U>) => U
+    /**
+     * Resolve a dynamic single-value dependency from this factory's scope.
+     *
+     * The runtime tracks the dependency across asynchronous callbacks. Missing dependencies reject
+     * with `UNKNOWN_SERVICE`; cycles among tracked waits in this application reject with
+     * `CIRCULAR_DEPENDENCY`.
+     *
+     * @param token - The token selected at runtime.
+     * @returns A promise for the dependency value.
+     */
+    readonly inject: <U>(token: TokenLike<U>) => Promise<U>
 }
 
 /** A provider factory. May return a value or a promise of one. */

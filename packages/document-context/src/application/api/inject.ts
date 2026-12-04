@@ -13,10 +13,11 @@ import { DocumentContextError } from '../../domain/model/errors'
 import { isSession, type Host, type LateTarget } from '../../domain/model/session'
 import type { TokenLike } from '../../domain/model/token'
 import { assertResolvableToken } from '../../domain/model/token'
-import type { ApplicationRuntime, PendingRequest } from '../context'
+import type { ApplicationRuntime } from '../context'
 import type { SessionRuntime } from '../session'
 import { assertOwnedSession } from '../application/isolation'
 import { createPendingRequest, retryPendingRequest } from '../pending'
+import { followInjectionTarget } from '../injection-target'
 import {
     dispatchRequest,
     findInFlightRegistration,
@@ -31,8 +32,9 @@ export interface InjectOptions {
     /**
      * Wait for a provider to appear.
      *
-     * Default: **true** for element targets (pending until provider, disconnect, or dispose).
-     * Default: **false** for session targets → immediate `UNKNOWN_SERVICE` when missing.
+     * Element targets wait for providers. Set `true` to keep waiting after a confirmed disconnect.
+     * Browser session targets reject `UNKNOWN_SERVICE` on a miss unless `wait` is `true`.
+     * SSR session targets reject on a miss regardless of this option.
      */
     readonly wait?: boolean
 }
@@ -98,10 +100,11 @@ export function beginInjection<TTarget = unknown>(
         host = resolved
     }
 
+    const lifetime = { host, origin, wait }
     const location = locateSingle(runtime, host, token, origin)
     if (location.kind === 'local') {
-        return {
-            promise: resolveSingleCandidate(
+        return followInjectionTarget(runtime, lifetime,
+            resolveSingleCandidate(
                 runtime,
                 host,
                 location.session,
@@ -109,13 +112,12 @@ export function beginInjection<TTarget = unknown>(
                 location.registration,
                 token,
             ),
-            cancel: () => undefined,
-        }
+        )
     }
     const inFlight = findInFlightRegistration(runtime, host, token)
     if (inFlight !== undefined && joinsInFlight(inFlight.session, inFlight.registration)) {
-        return {
-            promise: resolveSingleCandidate(
+        return followInjectionTarget(runtime, lifetime,
+            resolveSingleCandidate(
                 runtime,
                 host,
                 inFlight.session,
@@ -123,21 +125,17 @@ export function beginInjection<TTarget = unknown>(
                 inFlight.registration,
                 token,
             ),
-            cancel: () => undefined,
-        }
+        )
     }
     if (location.kind === 'foreign' || !runtime.ports.host.scope.authoritative) {
         // The provider may live in another application or another bundle: ask the event bus.
         const values = dispatchRequest(runtime, host, token, false)
         if (values.length > 0) {
             // `undefined` is a value. An empty list is the only "nobody answered" result.
-            return {
-                promise: Promise.resolve(values[0]),
-                cancel: () => undefined,
-            }
+            return followInjectionTarget(runtime, lifetime, Promise.resolve(values[0]))
         }
     }
-    if (origin !== null && !wait) {
+    if (origin !== null && (!wait || host.kind === 'server')) {
         return rejected(
             new DocumentContextError(
                 'UNKNOWN_SERVICE',
@@ -153,7 +151,7 @@ export function beginInjection<TTarget = unknown>(
         resolveFn = resolve
         rejectFn = reject
     })
-    let pending: PendingRequest
+    let pending: ReturnType<typeof createPendingRequest>
     try {
         pending = createPendingRequest(runtime, {
             token,

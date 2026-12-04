@@ -35,6 +35,58 @@ afterEach(() => {
 })
 
 describe('context protocol', () => {
+    it('[SCOPE #2][ERR #4] 不在另一個 Document 恢復已暫停的 keyed Session', async () => {
+        const adapter = createDomHostAdapter()
+        const app = createApplication({ host: adapter })
+        try {
+            const host = element()
+            const blueprint = createContext({})
+            const options = { token: 'app:document-boundary' }
+            const session = app.mount(blueprint, options)(host)
+            await session.ready
+
+            const suspended = Promise.withResolvers<void>()
+            session.lifecycle$.subscribe(({ type }) => {
+                if (type === 'suspended') suspended.resolve()
+            })
+            host.remove()
+            await suspended.promise
+            const other = document.implementation.createHTMLDocument()
+            const foreign = other.body.appendChild(other.createElement('div'))
+
+            expect(() => app.mount(blueprint, options)(foreign)).toThrowError(
+                expect.objectContaining({ code: 'KEYED_CONFLICT' }),
+            )
+            expect(session.status).toBe('suspended')
+            expect(app.mount(blueprint, options)(element())).toBe(session)
+        } finally {
+            app.release()
+            adapter.release()
+        }
+    })
+
+    it('[LC #11] active 回呼同步銷毀時不再派發 context-mount', async () => {
+        const adapter = createDomHostAdapter()
+        const app = createApplication({ host: adapter })
+        try {
+            const host = element()
+            const events: string[] = []
+            host.addEventListener(CONTEXT_MOUNT_EVENT, () => events.push('mount'))
+            host.addEventListener(CONTEXT_DISPOSE_EVENT, () => events.push('dispose'))
+            const session = app.mount(createContext({}))(host)
+            session.lifecycle$.subscribe(({ type }) => {
+                if (type === 'active') app.dispose(session)
+            })
+
+            await session.ready
+
+            expect(events).toEqual(['dispose'])
+        } finally {
+            app.release()
+            adapter.release()
+        }
+    })
+
     it('[SCOPE #4] 單值請求以 detail.resolved 終止', async () => {
         const adapter = createDomHostAdapter()
         const app = createApplication({ host: adapter })

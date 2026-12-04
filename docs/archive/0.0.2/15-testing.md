@@ -99,7 +99,7 @@ it('[LC #3] 斷線後先經一次微任務重掛確認，節點仍在文件中�
 | :--- | :--- | :--- |
 | `SCOPE #1` | 依賴沿 composed 祖先鏈解析，**近者勝**；單值 `inject` **永遠** nearest-wins，不因存在 `multi` 註冊而改變。 | [03-dom](./03-dom.md) §3.2、[04-promise-lazy](./04-promise-lazy.md) §4.5 |
 | `SCOPE #2` | 作用域鏈**不跨 Document 邊界**；父節點是 shadow root 時改走 `ShadowRoot.host`。 | [03-dom](./03-dom.md) §3.2 |
-| `SCOPE #3` | 同一 Application 內的解析走**記憶體索引**，不經 DOM 事件；跨 Application 才走 `context-request`。 | [14-ports](./14-ports.md) §14.4 |
+| `SCOPE #3` | 記憶體索引定位本地提供者；DOM 傳輸透過 `context-request` 補充索引看不到的外部提供者。 | [14-ports](./14-ports.md) §14.4 |
 | `SCOPE #4` | 跨 Application 的 nearest-wins 由 DOM 冒泡順序決定；終止條件是 `detail.resolved` 旗標，**不得**依賴 `stopPropagation()`。 | [10-events](./10-events.md) §10.1.1、§10.1.4 |
 | `SCOPE #5` | 只有 `multi: true` 的註冊被 `injectAll` / `injectAll$` 收集。 | [04-promise-lazy](./04-promise-lazy.md) §4.5 |
 | `SCOPE #6` | `injectAll` 預設 `from-bottom-to-top`（近→遠）；`from-top-to-bottom` 反向；**同一宿主**的多筆 multi 註冊保持**藍圖註冊順序**。 | [04-promise-lazy](./04-promise-lazy.md) §4.5 |
@@ -146,6 +146,7 @@ it('[LC #3] 斷線後先經一次微任務重掛確認，節點仍在文件中�
 | `LC #1` | runtime | `src/application/api/mount.unit-test.ts` | `mount 同步回傳 Session 且 status 為 starting` |
 | `LC #2` | runtime | `src/application/api/mount.unit-test.ts` | `ready 在 eager 與 onMount 之後才 fulfill` |
 | `LC #2` | runtime | `src/application/api/mount.unit-test.ts` | `初始化期間確認斷線的 keyed 會話轉 suspended 並 fulfill` |
+| `LC #2` | runtime | `src/application/api/mount.unit-test.ts` | `恢復時等待未完成的 eager 依賴，再執行首次 onMount` |
 | `LC #3` | runtime | `src/application/lifecycle/disconnect.unit-test.ts` | `斷線後先做一次微任務重掛確認` |
 | `LC #3` | runtime | `test/integration/dom/observer.integration-test.ts` | `斷線由排程埠上的重檢確認` |
 | `LC #3` | runtime | `test/integration/dom/observer.integration-test.ts` | `搬家不算斷線` |
@@ -180,6 +181,7 @@ it('[LC #3] 斷線後先經一次微任務重掛確認，節點仍在文件中�
 | `SCOPE #7` | runtime | `src/application/api/provide.unit-test.ts` | `uses 在工廠執行前建立完成` |
 | `SCOPE #7` | runtime | `src/application/api/provide.unit-test.ts` | `uses 解析不到時 ready 以 UNKNOWN_SERVICE 拒絕` |
 | `SCOPE #8` | runtime | `src/application/api/provide.unit-test.ts` | `uses 有環時 ready 拒絕且環上工廠不執行` |
+| `SCOPE #8` | runtime | `src/application/api/provide.unit-test.ts` | `工廠的動態注入跨計時器仍可偵測依賴環` |
 | `SCOPE #9` | runtime | `src/application/scopes/lifecycle.unit-test.ts` | `scoped 每 Session 一份` |
 | `SCOPE #9` | runtime | `src/application/scopes/lifecycle.unit-test.ts` | `singleton 每 Application 一份且先註冊者勝` |
 | `SCOPE #9` | runtime | `src/application/scopes/lifecycle.unit-test.ts` | `重複 singleton 的 errors$ 收到 SINGLETON_CONFLICT` |
@@ -190,6 +192,7 @@ it('[LC #3] 斷線後先經一次微任務重掛確認，節點仍在文件中�
 | `SCOPE #11` | runtime | `test/integration/dom/host-adapter.integration-test.ts` | `非法 key 名以 TOKEN_INVALID 拒絕` |
 | `SCOPE #12` | runtime | `src/application/api/inject.unit-test.ts` | `Session 目標無提供者時立即拒絕` |
 | `SCOPE #12` | runtime | `test/integration/dom/late-binding.integration-test.ts` | `元素目標在提供者出現前保持 pending` |
+| `SCOPE #12` | runtime | `test/integration/dom/late-binding.integration-test.ts` | `Session 換宿主後既有注入等待同樣沿新祖先解析` |
 | `SCOPE #13` | runtime | `src/application/api/inject.unit-test.ts` | `pending 溢位以 PENDING_LIMIT_EXCEEDED 拒絕` |
 | `SCOPE #14` | runtime | `src/application/application/isolation.unit-test.ts` | `跨 Application 操作同一 Session 被拒絕` |
 | `API #1` | runtime | `src/domain/model/blueprint.unit-test.ts` | `藍圖運算子為 data-last 且例外只有四類` |
@@ -241,7 +244,7 @@ it('[LC #3] 斷線後先經一次微任務重掛確認，節點仍在文件中�
 | `PORT #2` | 靜態 | 匯入邊界規則 | `application 不得 import infrastructure` |
 | `PORT #3` | runtime | `src/application/application/isolation.unit-test.ts` | `兩個 Application 的 singleton 槽互不影響` |
 | `PORT #4` | 靜態 | 原始碼掃描 | `動詞裡不得裸用 setTimeout / queueMicrotask` |
-| `PORT #5` | runtime | `src/application/application/isolation.unit-test.ts` | `同 Application 走記憶體索引` |
+| `PORT #5` | runtime | `src/application/application/isolation.unit-test.ts` | `權威傳輸命中祖先提供者時不派發請求` |
 | `PORT #6` | runtime | `src/application/application/isolation.unit-test.ts` | `keyed 暫存表與 pending 表歸 Application` |
 | `PORT #7` | runtime | `src/application/application/ports-contract.unit-test.ts` | `非 DOM 平台的連線語意由 adapter 自訂` |
 | `PORT #8` | runtime | `src/application/application/ports-contract.unit-test.ts` | `每個 adapter 都可被假實作替換` |

@@ -7,26 +7,16 @@
  */
 
 import { DocumentContextError } from '../../domain/model/errors'
-import { validateTokenName, type TokenLike } from '../../domain/model/token'
+import { validateTokenName } from '../../domain/model/token'
 import { copyState, type Blueprint } from '../../domain/model/blueprint'
 import type { Host, ServerHost, Session } from '../../domain/model/session'
 import type { ApplicationRuntime } from '../context'
 import { SessionRuntime } from '../session'
-import { assertUsesResolvable, detectUsesCycle, resolveProviderValue } from '../resolver'
-import { claimSingleton, isWinningSingleton } from '../scopes/lifecycle'
+import { tokenName } from '../resolver'
 import { retryPendingRequests, schedulePendingRetry } from '../pending'
-import {
-    suspendSession,
-    findResumingSession,
-    findSuspendedSession,
-    findSuspendingSession,
-    findUnconfirmedDisconnect,
-    isResuming,
-    isSuspending,
-    moveConnectedSession,
-    resumeSession,
-} from '../lifecycle/resume'
-import { watchConnectivity } from '../lifecycle/disconnect'
+import { isRecovering, restoreKeyedSession } from '../lifecycle/resume'
+import { handleConfirmedDisconnect, watchConnectivity } from '../lifecycle/disconnect'
+import type { KeyedSession } from '../lifecycle/suspensions'
 
 /** Options passed to `mount(blueprint, options)`. */
 export interface MountOptions {
@@ -51,7 +41,7 @@ export interface MountOptions {
     /**
      * Same-host identity conflict only (`throw` | `replace` | `reset`). Default `throw`.
      *
-     * Does **not** apply to two **connected** hosts sharing a token — that throws `KEYED_CONFLICT`.
+     * Two connected hosts sharing a token cause `KEYED_CONFLICT`, even during keyed recovery.
      */
     readonly onConflict?: 'throw' | 'replace' | 'reset'
     /**
@@ -117,7 +107,7 @@ export function mountSession<S, TTarget = unknown>(
     if (existingToken !== null) {
         validateTokenName(existingToken)
     }
-    let token = explicitToken ?? existingToken
+    const token = explicitToken ?? existingToken
     let seed = blueprint.state
 
     const occupying = runtime.sessions.get(host)
@@ -129,7 +119,7 @@ export function mountSession<S, TTarget = unknown>(
         occupying !== undefined &&
         occupying.token !== null &&
         occupying.token === token &&
-        (occupying.status === 'suspended' || isSuspending(occupying) || isResuming(occupying))
+        isRecovering(occupying)
     if ((occupying !== undefined && !restorable) || identityMismatch) {
         if (onConflict === 'throw') {
             throw new DocumentContextError(
@@ -147,26 +137,24 @@ export function mountSession<S, TTarget = unknown>(
         }
     }
 
-    if (token !== null) {
-        for (const session of runtime.sessions.values()) {
-            if (session === occupying) {
-                continue
-            }
-            if (isSuspending(session)) {
-                continue
-            }
-            if (
-                session.token === token &&
-                (session.status === 'active' || session.status === 'starting') &&
-                runtime.ports.host.connectivity.isConnected(session.adapterHost)
-            ) {
-                throw new DocumentContextError(
-                    'KEYED_CONFLICT',
-                    `The token "${token}" is already mounted on another connected host.`,
-                    { details: { token } },
-                )
-            }
-        }
+    const keyed = token === null ? undefined : runtime.sessionByKey(token)
+    if (keyed !== undefined && !keyed.canRecoverOn(host)) {
+        throw new DocumentContextError(
+            'KEYED_CONFLICT',
+            'A keyed session cannot recover in a different host environment.',
+            { details: { token } },
+        )
+    }
+    if (
+        keyed !== undefined &&
+        keyed !== occupying &&
+        runtime.ports.host.connectivity.isConnected(keyed.adapterHost)
+    ) {
+        throw new DocumentContextError(
+            'KEYED_CONFLICT',
+            `The token "${token}" is already mounted on another connected host.`,
+            { details: { token } },
+        )
     }
 
     if (occupying !== undefined && (onConflict === 'replace' || onConflict === 'reset')) {
@@ -174,40 +162,20 @@ export function mountSession<S, TTarget = unknown>(
             seed = copyState(occupying.snapshot())
         }
         occupying.dispose('conflict')
-        runtime.unregisterSession(occupying)
     }
 
-    if (token !== null) {
-        const suspendingSession = findSuspendingSession(runtime, token)
-        if (suspendingSession !== undefined) {
-            resumeSession(runtime, suspendingSession, host)
-            return suspendingSession as SessionRuntime<S>
-        }
-        const resumingSession = findResumingSession(runtime, token)
-        if (resumingSession !== undefined) {
-            resumeSession(runtime, resumingSession, host)
-            return resumingSession as SessionRuntime<S>
-        }
-        const unconfirmed = findUnconfirmedDisconnect(runtime, token)
-        if (unconfirmed !== undefined) {
-            moveConnectedSession(runtime, unconfirmed, host)
-            return unconfirmed as SessionRuntime<S>
-        }
-        const suspended = findSuspendedSession(runtime, token)
-        if (suspended !== undefined && suspended.status === 'suspended') {
-            resumeSession(runtime, suspended, host)
-            return suspended as SessionRuntime<S>
-        }
+    if (keyed !== undefined && !keyed.isDisposed) {
+        restoreKeyedSession(runtime, keyed, host)
+        return keyed as SessionRuntime<S>
     }
 
     const effectiveBlueprint: Blueprint<S> =
         seed === blueprint.state ? blueprint : Object.freeze({ ...blueprint, state: seed })
 
-    const session = new SessionRuntime<S>(runtime, effectiveBlueprint, host, {
-        token,
-        suspensionTtlMs: ttl,
-        pinned: retention === 'pinned',
-    })
+    const identity: KeyedSession | null = token === null
+        ? null
+        : { token, retention: retention === 'pinned' ? { kind: 'pinned' } : { kind: 'timed', ttlMs: ttl } }
+    const session = new SessionRuntime<S>(runtime, effectiveBlueprint, host, identity)
     runtime.registerSession(session)
     if (token !== null) {
         runtime.ports.host.tokens.write(host, token)
@@ -217,23 +185,22 @@ export function mountSession<S, TTarget = unknown>(
         if (registration.lifecycle !== 'singleton') {
             continue
         }
-        if (!claimSingleton(runtime, session, registration)) {
+        if (!runtime.singletons.add(session, registration)) {
             session.reportError(
                 new DocumentContextError(
                     'SINGLETON_CONFLICT',
-                    `The singleton "${tokenLabel(registration.token)}" was already registered.`,
-                    { details: { token: tokenLabel(registration.token) } },
+                    `The singleton "${tokenName(registration.token)}" was already registered.`,
+                    { details: { token: tokenName(registration.token) } },
                 ),
             )
         }
     }
 
     session.setConnectivityWatcher(watchConnectivity(runtime, session))
-    attachMountSignal(runtime, session, options?.signal)
+    attachMountSignal(session, options?.signal)
     void initializeSession(runtime, session)
     return session
 }
-
 function resolveHost(runtime: ApplicationRuntime, target: unknown): Host {
     if (isServerHost(target)) {
         const ssr = runtime.ports.ssr
@@ -257,7 +224,6 @@ function isServerHost(target: unknown): target is ServerHost {
 }
 
 function attachMountSignal(
-    runtime: ApplicationRuntime,
     session: SessionRuntime<any>,
     signal: AbortSignal | undefined,
 ): void {
@@ -268,7 +234,7 @@ function attachMountSignal(
         if (session.status !== 'starting') {
             return
         }
-        session.fail(signal.reason ?? new Error('The mount was aborted.'))
+        session.fail(signal.reason)
         session.dispose('explicit')
     }
     if (signal.aborted) {
@@ -293,30 +259,16 @@ async function initializeSession(
         if (session.isDisposed || session.status !== 'starting') {
             return
         }
-        if (detectUsesCycle(session.blueprint.providers)) {
-            throw new DocumentContextError(
-                'CIRCULAR_DEPENDENCY',
-                'The declared dependencies of this blueprint contain a cycle.',
-            )
-        }
-        assertUsesResolvable(runtime, session)
-        for (const registration of session.blueprint.providers) {
-            if (!registration.eager || !isWinningSingleton(runtime, registration)) {
-                continue
-            }
-            await resolveProviderValue(runtime, session, registration)
-            if (session.isDisposed || session.status !== 'starting') {
-                return
-            }
+        const preparation = session.prepareProviders()
+        if (preparation !== undefined) {
+            await preparation
         }
         if (session.isDisposed || session.status !== 'starting') {
             return
         }
-        const hostIsGone = (): boolean =>
-            session.isDisconnected ||
-            !runtime.ports.host.connectivity.isConnected(session.adapterHost)
+        const hostIsGone = (): boolean => !runtime.ports.host.connectivity.isConnected(session.adapterHost)
         if (hostIsGone()) {
-            finishWithoutActivation(runtime, session)
+            handleConfirmedDisconnect(runtime, session)
             return
         }
         if (session.adapterHost.kind !== 'server') {
@@ -327,7 +279,7 @@ async function initializeSession(
             return
         }
         if (hostIsGone()) {
-            finishWithoutActivation(runtime, session)
+            handleConfirmedDisconnect(runtime, session)
             return
         }
         session.activate()
@@ -340,27 +292,4 @@ async function initializeSession(
         session.fail(error)
         session.dispose('explicit')
     }
-}
-
-/**
- * Finish the initialization of a session whose host is gone.
- *
- * A keyed session suspends and fulfils `ready`; an anonymous session is disposed and rejects
- * `ready` with `UNCONNECTED_HOST`.
- */
-function finishWithoutActivation(
-    runtime: ApplicationRuntime,
-    session: SessionRuntime<any>,
-): void {
-    if (session.token !== null) {
-        suspendSession(runtime, session)
-        session.markReady()
-    } else {
-        session.dispose('disconnect')
-    }
-    schedulePendingRetry(runtime)
-}
-
-function tokenLabel(token: TokenLike): string {
-    return typeof token === 'string' ? token : token.name
 }

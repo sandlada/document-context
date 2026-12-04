@@ -13,6 +13,21 @@ function serverHost(): ServerHost {
 }
 
 describe('ssr application', () => {
+    it('[ERR #6] 伺服器上的缺席依賴不會因 wait 保持 pending', async () => {
+        const app = createSsrApplication()
+        try {
+            const session = app.mount(createContext({}))(serverHost())
+            await session.ready
+
+            await expect(app.inject(counterToken, { wait: true })(session)).rejects.toMatchObject({
+                code: 'UNKNOWN_SERVICE',
+            })
+            await expect(app.injectAll(counterToken, { wait: true })(session)).resolves.toEqual([])
+        } finally {
+            app.release()
+        }
+    }, 750)
+
     it('[API #19] SSR 上不支援元素目標', async () => {
         const app = createSsrApplication()
         const session = app.mount(

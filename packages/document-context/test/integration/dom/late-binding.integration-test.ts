@@ -30,6 +30,88 @@ afterEach(() => {
 })
 
 describe('dom late binding', () => {
+    it('[PORT #3] Application 釋放時結束仍等候外部提供者的注入', async () => {
+        const adapter = createDomHostAdapter()
+        const app = createApplication({ host: adapter })
+        const gate = Promise.withResolvers<string>()
+        try {
+            const host = element()
+            const leaf = host.appendChild(element())
+            host.addEventListener('context-request', (event) => {
+                const { detail } = event as CustomEvent<{ callback(value: unknown): void }>
+                detail.callback(gate.promise)
+            })
+
+            const injection = app.inject(themeToken, { wait: true })(leaf)
+            app.release()
+
+            await expect(injection).rejects.toMatchObject({ code: 'DISPOSED_SESSION' })
+        } finally {
+            gate.resolve('dark')
+            app.release()
+            adapter.release()
+        }
+    }, 750)
+
+    it.each([false, true])('[SCOPE #12] 工廠尚未交付時元素斷線取消等待 (multi=%s)', async (multi) => {
+        const adapter = createDomHostAdapter()
+        const app = createApplication({ host: adapter })
+        const gate = Promise.withResolvers<string>()
+        try {
+            const host = element()
+            const leaf = element()
+            host.appendChild(leaf)
+            const started = Promise.withResolvers<void>()
+            await app.mount(pipe(createContext({}), provide(themeToken, () => {
+                started.resolve()
+                return gate.promise
+            }, { multi })))(host).ready
+
+            const injection = multi ? app.injectAll(themeToken)(leaf) : app.inject(themeToken)(leaf)
+            const rejected = expect(injection).rejects.toMatchObject({ code: 'UNCONNECTED_HOST' })
+            await started.promise
+            leaf.remove()
+
+            await rejected
+        } finally {
+            gate.resolve('dark')
+            app.release()
+            adapter.release()
+        }
+    }, 750)
+
+    it('[SCOPE #12] Session 換宿主後既有注入等待同樣沿新祖先解析', async () => {
+        const adapter = createDomHostAdapter()
+        const app = createApplication({ host: adapter })
+        try {
+            const original = element()
+            const blueprint = createContext({})
+            const options = { token: 'app:waiting-session' }
+            const session = app.mount(blueprint, options)(original)
+            await session.ready
+
+            const result = Promise.withResolvers<unknown>()
+            void app.inject(themeToken, { wait: true })(session).then(result.resolve, result.reject)
+            const suspended = Promise.withResolvers<void>()
+            session.lifecycle$.subscribe(({ type }) => {
+                if (type === 'suspended') suspended.resolve()
+            })
+            original.remove()
+            await suspended.promise
+
+            const parent = element()
+            const replacement = element()
+            parent.appendChild(replacement)
+            expect(app.mount(blueprint, options)(replacement)).toBe(session)
+            await app.mount(pipe(blueprint, provide(themeToken, () => 'dark')))(parent).ready
+
+            await expect(result.promise).resolves.toBe('dark')
+        } finally {
+            app.release()
+            adapter.release()
+        }
+    }, 750)
+
     it('[SCOPE #12] 元素目標在提供者出現前保持 pending', async () => {
         const adapter = createDomHostAdapter()
         const app = createApplication({ host: adapter })
@@ -92,19 +174,17 @@ describe('dom late binding', () => {
         )(providerHost)
         await session.ready
 
-        let value: string | undefined
-        const pending = app.inject(themeToken)(stray).then((resolved) => {
-            value = resolved
+        let settled = false
+        const pending = app.inject(themeToken)(stray).finally(() => {
+            settled = true
         })
-        pending.catch(() => undefined)
+        void pending.catch(() => undefined)
         await flush()
-        expect(value).toBeUndefined()
+        expect(settled).toBe(false)
 
         providerHost.appendChild(stray)
-        await flush()
 
-        expect(value).toBe('dark')
-        await pending
+        await expect(pending).resolves.toBe('dark')
     })
 
     it('[SCOPE #12] 斷線後再掛到提供者下，等待中的注入會完成', async () => {
@@ -117,22 +197,20 @@ describe('dom late binding', () => {
         )(providerHost)
         await session.ready
 
-        let value: string | undefined
-        const pending = app.inject(themeToken, { wait: true })(stray).then((resolved) => {
-            value = resolved
+        let settled = false
+        const pending = app.inject(themeToken, { wait: true })(stray).finally(() => {
+            settled = true
         })
-        pending.catch(() => undefined)
+        void pending.catch(() => undefined)
         await flush()
-        expect(value).toBeUndefined()
+        expect(settled).toBe(false)
 
         stray.remove()
         await flush()
-        expect(value).toBeUndefined()
+        expect(settled).toBe(false)
 
         providerHost.appendChild(stray)
-        await flush()
 
-        expect(value).toBe('dark')
-        await pending
+        await expect(pending).resolves.toBe('dark')
     })
 })

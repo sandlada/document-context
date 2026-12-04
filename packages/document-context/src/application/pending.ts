@@ -12,6 +12,7 @@ import type { Host } from '../domain/model/session'
 import type { TokenLike } from '../domain/model/token'
 import type { ApplicationRuntime, InjectDirection, PendingRequest } from './context'
 import type { SessionRuntime } from './session'
+import { watchInjectionConnection } from './injection-target'
 import { resolveCapturedMultiGroups } from './multi-resolve'
 import {
     chainFrom,
@@ -37,7 +38,9 @@ interface InFlightAttempt {
     target: AttemptTarget | null
 }
 
-const inFlight = new WeakMap<PendingRequest, InFlightAttempt>()
+export interface TrackedPendingRequest extends PendingRequest {
+    readonly attempt: InFlightAttempt
+}
 
 /** The options of a pending request. */
 export interface PendingRequestOptions {
@@ -71,7 +74,10 @@ export interface PendingRequestOptions {
 export function createPendingRequest(
     runtime: ApplicationRuntime,
     options: PendingRequestOptions,
-): PendingRequest {
+): TrackedPendingRequest {
+    if (runtime.releaseSignal.aborted) {
+        throw runtime.releaseSignal.reason
+    }
     if (runtime.pending.size >= runtime.limits.maxPendingInjections) {
         throw new DocumentContextError(
             'PENDING_LIMIT_EXCEEDED',
@@ -79,16 +85,19 @@ export function createPendingRequest(
             { details: { limit: runtime.limits.maxPendingInjections } },
         )
     }
-    const { connectivity, scheduler } = runtime.ports.host
+    const { connectivity } = runtime.ports.host
     let unsubscribe: (() => void) | null = null
     let detachOrigin: (() => void) | null = null
-    const request: PendingRequest = {
+    const request: TrackedPendingRequest = {
         token: options.token,
         multi: options.multi,
         direction: options.direction,
-        host: options.host,
+        get host(): Host {
+            return options.origin?.adapterHost ?? options.host
+        },
         origin: options.origin,
         wait: options.wait,
+        attempt: { id: 0, target: null },
         settled: false,
         resolve(values: unknown[]): void {
             if (request.settled) {
@@ -107,16 +116,12 @@ export function createPendingRequest(
             options.onReject(error)
         },
         release(): void {
+            request.settled = true
             release()
         },
     }
     const release = (): void => {
-        const attempt = inFlight.get(request)
-        if (attempt !== undefined) {
-            attempt.id += 1
-            attempt.target = null
-            inFlight.delete(request)
-        }
+        resetAttempt(request.attempt)
         unsubscribe?.()
         unsubscribe = null
         stopStructure()
@@ -180,18 +185,8 @@ export function createPendingRequest(
         }
         watchOwnerAbort(owner)
     }
-    const stopSessions =
-        options.origin === null
-            ? runtime.onSessionsChanged(() => {
-                  bindNearestOwner()
-              })
-            : () => undefined
-    if (options.origin !== null) {
-        watchOwnerAbort(options.origin)
-    } else {
-        bindNearestOwner()
-    }
     const structureStops: (() => void)[] = []
+    let structureHost = request.host
     const stopStructure = (): void => {
         for (const stop of structureStops.splice(0)) {
             stop()
@@ -202,7 +197,8 @@ export function createPendingRequest(
         if (request.settled) {
             return
         }
-        for (const host of chainFrom(options.host)) {
+        structureHost = request.host
+        for (const host of chainFrom(structureHost)) {
             structureStops.push(
                 connectivity.subscribeStructure(host, () => {
                     if (request.settled) {
@@ -215,47 +211,27 @@ export function createPendingRequest(
             )
         }
     }
-    watchStructure()
-    unsubscribe = connectivity.subscribe(options.host, (connected) => {
-        if (connected) {
-            bindNearestOwner()
+    const stopSessions = runtime.onSessionsChanged(() => {
+        if (request.host !== structureHost) {
+            resetAttempt(request.attempt)
+            watchStructure()
             schedulePendingRetry(runtime)
-            return
         }
-        scheduler.microtask(() => {
-            if (request.settled || options.wait) {
-                return
-            }
-            if (connectivity.isConnected(options.host)) {
-                return
-            }
-            request.reject(
-                new DocumentContextError(
-                    'UNCONNECTED_HOST',
-                    'The target element was disconnected before a provider appeared.',
-                ),
-            )
-        })
+        bindNearestOwner()
     })
+    watchStructure()
     runtime.pending.add(request)
-    if (!options.wait && !connectivity.isConnected(options.host)) {
-        // A disconnect is only real after one microtask, matching session teardown. The caller may
-        // put the element back, under a provider, before that check.
-        scheduler.microtask(() => {
-            if (request.settled) {
-                return
-            }
-            if (connectivity.isConnected(options.host)) {
+    if (options.origin !== null) {
+        watchOwnerAbort(options.origin)
+    } else {
+        bindNearestOwner()
+        unsubscribe = watchInjectionConnection(runtime, request.host, {
+            wait: options.wait,
+            connected: () => {
                 bindNearestOwner()
                 schedulePendingRetry(runtime)
-                return
-            }
-            request.reject(
-                new DocumentContextError(
-                    'UNCONNECTED_HOST',
-                    'The injection target is not connected to the document.',
-                ),
-            )
+            },
+            reject: (error) => request.reject(error),
         })
     }
     return request
@@ -307,15 +283,6 @@ function sameMultiGroups(a: readonly MultiGroup[], b: readonly MultiGroup[]): bo
     return true
 }
 
-function getAttemptState(request: PendingRequest): InFlightAttempt {
-    let attempt = inFlight.get(request)
-    if (attempt === undefined) {
-        attempt = { id: 0, target: null }
-        inFlight.set(request, attempt)
-    }
-    return attempt
-}
-
 function resetAttempt(attempt: InFlightAttempt): void {
     attempt.id += 1
     attempt.target = null
@@ -354,11 +321,11 @@ function runAttempt<T>(
  * @param runtime - The application runtime.
  * @param request - The request.
  */
-export function retryPendingRequest(runtime: ApplicationRuntime, request: PendingRequest): void {
+export function retryPendingRequest(runtime: ApplicationRuntime, request: TrackedPendingRequest): void {
     if (request.settled) {
         return
     }
-    const attempt = getAttemptState(request)
+    const { attempt } = request
     if (request.multi) {
         const groups = collectInterleavedMultiGroups(
             runtime,

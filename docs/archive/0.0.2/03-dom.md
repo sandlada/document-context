@@ -75,7 +75,7 @@ handle.detach()
 
 `attach` 只轉交訂閱建立**之後**發生的連線、斷線與 `adoptNode` 事件，本身不推動狀態機轉換；當 `session` 最終 `disposed`（`abortSignal` 中止）時會自動解除訂閱，手動呼叫 `handle.detach()` 為冪等操作。
 
-節點被移進另一個 Document 時會話保持 `active`，跑 `onAdopt`，暫停表與 keyed 身分跟著走。不支援「在文件 A 暫停、在文件 B 恢復」。
+連線中的節點被移進另一個 Document 時會話保持 `active`，跑 `onAdopt`，keyed 身分跟著走。已暫停的會話只能在上次連線所在的 Document 恢復，在另一份 Document 嘗試用同一 token 恢復會拋 `KEYED_CONFLICT`。
 
 ## 3.5 元素目標的等待
 
@@ -85,8 +85,8 @@ handle.detach()
 - 目標元素確認斷線（微任務重掛之後仍不在文件裡）
 - 提供這份依賴的會話 `abortSignal` 已 abort（`dispose` 或掛載期取消）
 
-確認斷線預設結束等待，避免拆掉的子樹還掛著 Promise。若呼叫者確定元素還會接回來，傳 `wait: true`，斷線不結束這次等待；會話銷毀仍會結束。
+確認斷線預設結束等待，即使提供者已開始建立依賴。取消這次等待不會中止其他呼叫者共用的工廠。若呼叫者確定元素還會接回來，傳 `wait: true`，斷線不結束這次等待；提供依賴的會話銷毀仍會結束。
 
-以 `Session` 為目標的 `inject` 預設不等待「也許以後會出現的祖先」。藍圖與已經 `active` 的祖先都沒有這個 token 時，拒絕 `UNKNOWN_SERVICE`。需要跟元素目標一樣等待時，傳 `wait: true`。
+以 `Session` 為目標的 `inject` 預設不等待「也許以後會出現的祖先」。藍圖與已經 `active` 的祖先都沒有這個 token 時，拒絕 `UNKNOWN_SERVICE`。瀏覽器若需要等待，可以傳 `wait: true`。keyed 會話換宿主後，既有等待會改沿新宿主的祖先鏈解析。
 
 這條等待沒有自己的 `AbortSignal`。節點還在、只是這次呼叫不再需要結果時，用 `inject$` 並退訂。見 [04-promise-lazy.md](./04-promise-lazy.md)。

@@ -34,12 +34,12 @@
 | :--- | :--- | :--- | :--- |
 | `SCOPE #1` | composed 祖先鏈解析、近者勝、單值永遠 nearest-wins | **已實作** | [03-dom](./03-dom.md) §3.2 |
 | `SCOPE #2` | 作用域鏈不跨 Document；ShadowRoot 穿透 | **已實作** | [03-dom](./03-dom.md) §3.2 |
-| `SCOPE #3` | 同 Application 走記憶體索引、跨 Application 走 DOM 事件 | **已實作** | [14-ports](./14-ports.md) §14.4 |
+| `SCOPE #3` | 記憶體索引定位本地提供者，DOM 事件涵蓋外部提供者 | **已實作** | [14-ports](./14-ports.md) §14.4 |
 | `SCOPE #4` | 跨 Application nearest-wins 依冒泡順序與 `detail.resolved` 結算 | **已實作** | [10-events](./10-events.md) §10.1.1 |
 | `SCOPE #5` | 僅 `multi: true` 註冊被 `injectAll` 收集 | **已實作** | [04-promise-lazy](./04-promise-lazy.md) §4.5 |
 | `SCOPE #6` | `injectAll` 順序反轉與宿主內保持 FIFO | **已實作** | 跨 bundle 只反轉宿主分組，宿主內註冊順序保持 |
 | `SCOPE #7` | `uses` 依賴在工廠前就緒、`use()` 同步存取 | **已實作** | [01-api](./01-api.md) §1.4 |
-| `SCOPE #8` | `uses` 環拒絕且環上工廠不執行；動態自我等待環偵測 | **已實作** | `uses` 環與工廠同步 `inject` 自己都拒絕 `CIRCULAR_DEPENDENCY` |
+| `SCOPE #8` | `uses` 環拒絕且環上工廠不執行；工廠的動態注入偵測同 Application 內的等待環 | **已實作** | 回歸測試透過計時器跨越異步邊界 |
 | `SCOPE #9` | scoped / singleton / transient 語義與 singleton 先註冊者勝 | **已實作** | 後註冊的 singleton 在解析期不執行工廠 |
 | `SCOPE #10` | 進行中 Promise 合併、失敗清快取重試 | **已實作** | [08-injection](./08-injection.md) §8.1 |
 | `SCOPE #11` | keyed 身分載體 `data-context-key` 與名稱驗證 | **已實作** | A-3 換宿主屬性搬移；D-2 寫入時拒絕非法 key 名 |
@@ -101,7 +101,7 @@
 | `PORT #2` | `application` 不得 import infrastructure | **已實作** | [14-ports](./14-ports.md) §14.1 |
 | `PORT #3` | module 全域無 mutable 狀態、隔離邊界為 Application 實例 | **已實作** | [14-ports](./14-ports.md) §14.6 |
 | `PORT #4` | 時間行為經排程埠、禁裸用 setTimeout / queueMicrotask | **已實作** | [14-ports](./14-ports.md) §14.3 |
-| `PORT #5` | 同 Application 走記憶體索引、跨 Application 走 DOM 事件 | **已實作** | [14-ports](./14-ports.md) §14.4 |
+| `PORT #5` | 權威傳輸走記憶體索引，DOM 傳輸可探查索引以外的提供者 | **已實作** | [14-ports](./14-ports.md) §14.4 |
 | `PORT #6` | singleton 槽、keyed 暫存表、pending 注入表歸 Application 實例 | **已裁決為文件漂移** | D-5（provider 索引維持 Document 級） |
 | `PORT #7` | 連線事實可插拔、非 DOM 平台由 adapter 自訂 | **已實作** | [14-ports](./14-ports.md) §14.2 |
 | `PORT #8` | 每個 adapter 皆可被假實作替換 | **已實作** | 假宿主可 `adopt`，並可配 SSR 埠掛載占位宿主 |
@@ -130,6 +130,8 @@
 
 ## 19.7 書面審計記錄（定版門 3）
 
+本節保留 2026-11-20 當時的審計結果。後續修正見套件的 [變更記錄](../../../packages/document-context/CHANGELOG.md#unreleased)。
+
 | 欄位 | 內容 |
 | :--- | :--- |
 | **日期** | 2026-11-20 |
@@ -138,4 +140,4 @@
 | **驗證指令結果** | `pnpm run typecheck`（通過）；`pnpm --filter @sandlada/document-context verify:examples`（31 個 `@example` 區塊通過）；`pnpm exec vitest run`（45 files / 330 tests 全綠） |
 | **審計結論** | **通過**：未發現需改程式碼的新偏差；本輪無新增或修補的不變式 ID |
 | **同期規範收尾** | 關閉殘餘文件漂移：`01-api` §1.4／§1.5（`E-5`、`E-7`、`E-2`）、`06-glossary`、`13-reactivity` §13.5（`E-4`）、`15-testing` §15.2.7 台帳、`15-testing` §15.5.2 路徑；`10-events` §10.2 將 `session$` 敘述與 `E-4` 對齊 |
-| **仍留待發布切割** | [`CHANGELOG.md`](../../packages/document-context/CHANGELOG.md) `[Unreleased]` 收版、`16-packaging` §16.6 版本政策與 `0.0.2-20261105.a` 對齊、`pnpm run test:browser` 納入發布閘門（見 CONTRIBUTING §9） |
+| **仍留待發布切割** | [`CHANGELOG.md`](../../../packages/document-context/CHANGELOG.md) `[Unreleased]` 收版、`16-packaging` §16.6 版本政策與 `0.0.2-20261105.a` 對齊、`pnpm run test:browser` 納入發布閘門（見 CONTRIBUTING §9） |

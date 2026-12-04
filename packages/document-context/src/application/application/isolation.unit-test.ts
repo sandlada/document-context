@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { DocumentContextError } from '../../domain/model/errors'
+import { createContext, pipe } from '../../domain/model/blueprint'
+import { defineToken } from '../../domain/model/token'
 import { createApplication } from '../application'
+import { provide } from '../api/provide'
 import { createTestApplication } from '../testing/fakes'
 
 interface NodeBuiltinProcess {
@@ -218,13 +221,17 @@ describe('application isolation', () => {
         expect(adapter.scope.requestCount()).toBe(before)
     })
 
-    it('[PORT #5] 同 Application 走記憶體索引', async () => {
+    it('[PORT #5] 權威傳輸命中祖先提供者時不派發請求', async () => {
         const { app, adapter } = createTestApplication()
-        const host = adapter.createHost()
-        const session = app.mount({ state: {}, providers: [], hooks: [] })(host)
-        await session.ready
+        const provider = adapter.createHost()
+        const consumer = adapter.createHost()
+        consumer.setParent(provider)
+        const token = defineToken<number>()('app:local-provider')
+        await app.mount(pipe(createContext({}), provide(token, () => 42)))(provider).ready
 
+        await expect(app.inject(token)(consumer)).resolves.toBe(42)
         expect(adapter.scope.requestCount()).toBe(0)
+        app.release()
     })
 
     it('[PORT #1] domain 層非測試原始碼不得匯入 application / infrastructure 或觸及 DOM 全域', () => {

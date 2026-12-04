@@ -88,7 +88,7 @@ export type MountTarget = Element | ServerHost
  *
  * **Element** — walks the composed ancestor chain; waits for providers by default.
  * **Session** — resolves only within that session's blueprint and active ancestors; rejects
- * immediately with `UNKNOWN_SERVICE` unless `wait: true`.
+ * immediately with `UNKNOWN_SERVICE` unless `wait: true` is set for a browser session.
  *
  * @typeParam TTarget - The raw element type of the host adapter.
  */

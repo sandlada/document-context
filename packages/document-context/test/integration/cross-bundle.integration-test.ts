@@ -31,6 +31,33 @@ afterEach(() => {
 })
 
 describe('cross bundle', () => {
+    it('[SCOPE #4][SCOPE #9] 本地和跨 Application 解析同一個先註冊的 singleton', async () => {
+        const providerAdapter = createDomHostAdapter()
+        const consumerAdapter = createDomHostAdapter()
+        const provider = createApplication({ host: providerAdapter })
+        const consumer = createApplication({ host: consumerAdapter })
+        try {
+            const first = element()
+            const second = element()
+            const leaf = second.appendChild(element())
+            const seed = createContext({})
+            const singleton = { lifecycle: 'singleton' } as const
+            const owner = provider.mount(pipe(seed, provide(themeToken, () => 'first', singleton)))(first)
+            await owner.ready
+            await provider.mount(pipe(seed, provide(themeToken, () => 'second', singleton)))(second).ready
+
+            await expect(provider.inject(themeToken)(leaf)).resolves.toBe('first')
+            await expect(consumer.inject(themeToken)(leaf)).resolves.toBe('first')
+            provider.dispose(owner)
+            await expect(consumer.inject(themeToken)(leaf)).resolves.toBe('second')
+        } finally {
+            consumer.release()
+            provider.release()
+            consumerAdapter.release()
+            providerAdapter.release()
+        }
+    }, 750)
+
     it('[SCOPE #4] 兩個 Application 在同一份 Document 雙向解析字串 token', async () => {
         // 兩個 bundle：各自的 adapter、自己的 Application、只共享 DOM 事件與 token 字串。
         const providerBundle = createDomHostAdapter()

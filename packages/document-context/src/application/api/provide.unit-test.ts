@@ -186,6 +186,35 @@ describe('provide', () => {
         expect(session.status).toBe('disposed')
     })
 
+    it('[SCOPE #8][ERR #7] 工廠的動態注入跨計時器仍可偵測依賴環', async () => {
+        const a = defineToken<string>()('app:timer-a')
+        const b = defineToken<string>()('app:timer-b')
+        const { app, adapter, clock } = createTestApplication()
+        const started = Promise.withResolvers<void>()
+        const session = app.mount(pipe(
+            createContext({}),
+            provide(a, ({ inject }) => new Promise<string>((resolve, reject) => {
+                clock.timeout(() => {
+                    try {
+                        void inject(b).then(resolve, reject)
+                    } catch (error) {
+                        reject(error)
+                    }
+                }, 1)
+                started.resolve()
+            }), { eager: true }),
+            provide(b, ({ inject }) => inject(a)),
+        ))(adapter.createHost())
+
+        try {
+            await started.promise
+            clock.advance(1)
+            await expect(session.ready).rejects.toMatchObject({ code: 'CIRCULAR_DEPENDENCY' })
+        } finally {
+            app.release()
+        }
+    }, 750)
+
     it('[SCOPE #8] 元素目標注入 starting 中的自己以 CIRCULAR_DEPENDENCY 拒絕', async () => {
         const token = defineToken<string>('public')('app:self-element')
         const { app, adapter } = createTestApplication()

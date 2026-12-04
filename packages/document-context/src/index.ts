@@ -30,7 +30,7 @@
 import type { Observable, Subscription } from 'rxjs'
 import type { Blueprint } from './domain/model/blueprint'
 import type { LateTarget, Session } from './domain/model/session'
-import type { RegisteredService, TokenLike } from './domain/model/token'
+import type { RegisteredService, TokenLike, UnbrandedTokenName } from './domain/model/token'
 import type { SchedulerPort, SsrPort } from './domain'
 import type { Application, AttachConfig, AttachHandle } from './application/application'
 import { createApplication as createApplicationWithPorts } from './application/application'
@@ -266,6 +266,9 @@ export function setDefaultApplication(application: Application<DomHost, Element>
  * @param blueprint - The blueprint to mount.
  * @param options - The mount options.
  * @returns A function that takes the mount target and returns the session.
+ * @throws {@link DocumentContextError} with code `KEYED_CONFLICT` when another connected host
+ *   holds the token, including while it resumes, or when the same-host conflict policy is `throw`.
+ * @throws {@link DocumentContextError} for an invalid or disconnected host, token, or mount option.
  */
 export function mount<S>(
     blueprint: Blueprint<S>,
@@ -314,7 +317,7 @@ export function inject<T>(token: TokenLike<T>, options?: InjectOptions): (target
  * @returns A function that takes the injection target.
  */
 export function inject<K extends string>(
-    token: K,
+    token: K & UnbrandedTokenName,
     options?: InjectOptions,
 ): (target: LateTarget<Element>) => Promise<RegisteredService<K>>
 /**
@@ -324,7 +327,7 @@ export function inject<K extends string>(
  * @param options - The injection options.
  * @returns A function that takes the injection target.
  */
-export function inject<T>(token: string, options?: InjectOptions): (target: LateTarget<Element>) => Promise<T>
+export function inject<T>(token: TokenLike<T> | UnbrandedTokenName, options?: InjectOptions): (target: LateTarget<Element>) => Promise<T>
 export function inject(
     token: TokenLike<any> | string,
     options?: InjectOptions,
@@ -375,7 +378,7 @@ export function inject$<T>(
  * @returns A function that takes the injection target.
  */
 export function inject$<K extends string>(
-    token: K,
+    token: K & UnbrandedTokenName,
     options?: InjectOptions,
 ): (target: LateTarget<Element>) => Observable<RegisteredService<K>>
 /**
@@ -386,7 +389,7 @@ export function inject$<K extends string>(
  * @returns A function that takes the injection target.
  */
 export function inject$<T>(
-    token: string,
+    token: TokenLike<T> | UnbrandedTokenName,
     options?: InjectOptions,
 ): (target: LateTarget<Element>) => Observable<T>
 export function inject$(
@@ -441,7 +444,7 @@ export function injectAll<T>(
  * @returns A function that takes the injection target.
  */
 export function injectAll<K extends string>(
-    token: K,
+    token: K & UnbrandedTokenName,
     options?: InjectAllOptions,
 ): (target: LateTarget<Element>) => Promise<RegisteredService<K>[]>
 /**
@@ -452,7 +455,7 @@ export function injectAll<K extends string>(
  * @returns A function that takes the injection target.
  */
 export function injectAll<T>(
-    token: string,
+    token: TokenLike<T> | UnbrandedTokenName,
     options?: InjectAllOptions,
 ): (target: LateTarget<Element>) => Promise<T[]>
 export function injectAll(
@@ -505,7 +508,7 @@ export function injectAll$<T>(
  * @returns A function that takes the injection target.
  */
 export function injectAll$<K extends string>(
-    token: K,
+    token: K & UnbrandedTokenName,
     options?: InjectAllOptions,
 ): (target: LateTarget<Element>) => Observable<RegisteredService<K>[]>
 /**
@@ -516,7 +519,7 @@ export function injectAll$<K extends string>(
  * @returns A function that takes the injection target.
  */
 export function injectAll$<T>(
-    token: string,
+    token: TokenLike<T> | UnbrandedTokenName,
     options?: InjectAllOptions,
 ): (target: LateTarget<Element>) => Observable<T[]>
 export function injectAll$(

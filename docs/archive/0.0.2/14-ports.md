@@ -59,7 +59,7 @@ SSR 與測試注入假排程器，使時間行為確定化。
 | **同 Application** | 記憶體內的宿主索引 + composed 祖先鏈 walk | 同一 Application 內的會話 |
 | **跨 Application** | DOM `context-request` 事件 | 同一 Document 內，不論哪個 Application 掛載 |
 
-同 Application 走記憶體索引是**效能與確定性**考量；跨 Application 才繞 DOM 事件。
+記憶體索引先找出本地候選。DOM 傳輸還能接收沒有加入本庫索引的第三方提供者，因此公開 token 的祖先查詢可能需要派發事件探查，並在有更近的外部回應時採用該回應。多值查詢透過事件收集本地與外部的提供者分組。
 
 **nearest-wins 在兩層都成立**：同 Application 內由祖先鏈的近→遠順序決定；跨 Application 時由 DOM 冒泡順序決定（內側祖先先收到事件）。因此同頁多個 Application 不需要額外的協調機制。
 
@@ -75,7 +75,7 @@ SSR 與測試注入假排程器，使時間行為確定化。
 
 `authoritative: false` 的傳輸在記憶體索引**落空**時必須先問一次事件匯流排，才把「落空」當成最終結果。這是跨 bundle 解析與跨 bundle 晚綁定成立的條件：消費端 bundle 看不到提供者 bundle 的索引，只能靠 `context-request` 問（[10-events.md](./10-events.md) §10.5）。
 
-同一 Application 內的**解析成功**永遠走記憶體索引，不產生 `context-request` 事件（`PORT #5`）。
+權威傳輸可以直接使用記憶體索引的結果。私有 token 不經事件傳輸，目標宿主自己的單值註冊也是直接命中。瀏覽器上為了與未登記的第三方互操作，公開 token 命中本地祖先時仍可能觀察到 `context-request`（`PORT #5`）。
 
 ## 14.5 keyed 身分
 
@@ -147,7 +147,7 @@ SSR 上沒有元素目標的晚綁定；`inject` 以 `Session` 為目標，缺�
 | `PORT #2` | `application` 不得 import `infrastructure`；DOM 細節只經 ports 進入 Phase 2。 |
 | `PORT #3` | 不得在 module 全域放 mutable 狀態；隔離邊界是 Application 實例。 |
 | `PORT #4` | 庫內所有時間行為經排程埠；動詞裡不得裸用 `setTimeout` / `queueMicrotask`。 |
-| `PORT #5` | 同一 Application 內的解析走記憶體索引；跨 Application 才走 DOM 事件。 |
+| `PORT #5` | 權威傳輸以記憶體索引解析。DOM 傳輸可透過事件檢查索引看不到的提供者。 |
 | `PORT #6` | singleton 槽、keyed 暫存表、pending 注入表、暫停上限全部歸 Application 實例。 |
 | `PORT #7` | 連線事實必須可插拔；DOM 之外的平台由 adapter 自訂語意。 |
 | `PORT #8` | 每個 adapter 都可被假實作替換，以進行確定性測試。 |

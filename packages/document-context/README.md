@@ -7,7 +7,7 @@ Function-first IoC and reactive state anchored to **physical DOM hosts**: a **tw
 
 > **Status — `0.0.2-20261105.a`**
 >
-> The design corpus in [`docs/archive/0.0.2`](../../docs/archive/0.0.2/README.md) is the single source of truth, and the implementation follows it: `domain` → `application` → `infrastructure`, a single composition root, three vitest projects (unit / integration / e2e) with 45 test files / 330 tests plus 6 Playwright browser spec files (20 tests). The legacy implementation has been retired and removed in the N3 cutover.
+> The design corpus in [`docs/archive/0.0.2`](../../docs/archive/0.0.2/README.md) defines the contract. The test suite covers the domain, application and infrastructure layers with Vitest and exercises browser-specific behavior with Playwright.
 
 ---
 
@@ -89,6 +89,13 @@ subscribe$((state) => {
 | Composition root | `createApplication(options?)` (root) / `createApplication(ports)` (`./application`) |
 
 Normative details: [`docs/archive/0.0.2/01-api.md`](../../docs/archive/0.0.2/01-api.md).
+
+### Keyed recovery and provider lifetimes
+
+- To resume a suspended session, mount with the same `token` on a connected host in the same Document within the TTL. A connected host holds that token throughout recovery. If initialization was interrupted, recovery waits for eager providers before running any skipped `onMount` hooks and then `onResume`.
+- Scoped values survive suspension. A singleton belongs to the earliest live registration in the application. Local resolution and Context Protocol responses use the same instance. When its session is disposed, the next registration takes ownership and provides its own value.
+- Concurrent injections share a scoped or singleton factory result. After a factory rejects, the next injection can retry.
+- Use `uses` with `use(token)` for dependencies known when building the blueprint. For a token selected at runtime, use the `inject(token)` function passed to the factory. It tracks cycles through asynchronous callbacks within the application.
 
 ## Installation
 

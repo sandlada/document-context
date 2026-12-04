@@ -62,14 +62,19 @@ provide(profileToken, async ({ use }) => {
 
 工廠**不得** `await session.ready`，也不得以元素目標 `inject` 自己這份還在 `starting` 的會話。那會和 `ready` 互相等待。宣告在 `uses` 裡的依賴不需要這樣等。
 
-沒寫進 `uses` 的 `inject` 是動態等待：
+工廠需要在執行期選擇 token 時，使用工廠參數的 `inject(token)`：
 
-- 對方是同一個會話裡已開始的工廠 → 等待它（合併到同一個 Promise）
-- 對方是 `Session` 目標且當前祖先裡不存在，且沒有 `{ wait: true }` → 拒絕 `UNKNOWN_SERVICE`
-- 對方是元素目標，或顯式 `wait: true` → pending
-- 動態等待再繞回自己 → 拒絕 `CIRCULAR_DEPENDENCY`
+```ts
+provide(profileToken, async ({ inject }) => {
+    const token = await chooseProfileClientToken()
+    const client = await inject(token)
+    return client.get('/profile')
+})
+```
 
-預設行為是失敗可觀察。無限挂起不是契約。
+- 工廠的 `inject` 解析同一作用域的單值依賴。沒有提供者時拒絕 `UNKNOWN_SERVICE`，並依各提供者的生命週期共用進行中的建立作業。
+- `uses` 和工廠的 `inject` 都登記等待關係。同一 Application 內形成環時拒絕 `CIRCULAR_DEPENDENCY`，包括經計時器或其他異步回呼形成的環。
+- 公開的 `inject(token)(target)` 供一般呼叫點使用。它的參數只識別目標，任意異步回呼中的呼叫無法可靠歸屬到某個工廠。工廠內的動態等待應使用工廠參數的 `inject`。
 
 ## 4.4 取消
 
@@ -122,6 +127,7 @@ await injectAll<Plugin>('app:plugin', { direction: 'from-top-to-bottom' })(butto
 
 - 鏈上還沒有任何 `multi` 註冊時，元素目標繼續等（與單值 `inject` 相同的生命週期規則；`wait` 見 [03-dom.md](./03-dom.md) §3.5）。**空集合永不結案**——元素可能在稍後才掛上提供者，代價是呼叫者必須自己退訂。
 - `Session` 目標在沒有 `{ wait: true }` 時，空結果就是 `[]`，Promise fulfill，因為這份藍圖不會再長出新的註冊。
+- SSR 的 `Session` 目標空結果一律為 `[]`，包括傳入 `{ wait: true }` 時。
 - `injectAll$` 與 Promise 版同一規則：`Session` 目標上**立即**以 `[]` 結束；元素目標上則等到首次非空才結束。
 - 後來才掛上的多值提供者**不會**回填已經結束的 `injectAll` / `injectAll$`。要跟著時間變，請在新的宿主生命週期裡再呼叫一次。
 

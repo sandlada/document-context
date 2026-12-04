@@ -1,15 +1,37 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import type { DocumentContextError } from './domain/model/errors'
+import { createTestApplication } from './application/testing/fakes'
 
 /**
  * The root entry must be importable in Node without touching a DOM global, and a browser only path
  * must fail with an explicit error instead of `document is not defined`.
  */
 describe('root entry', () => {
+    it('[API #13] 注入型別參數不得繞過公開 token 的品牌', async () => {
+        const root = await import('./index')
+        const { app } = createTestApplication()
+        const token = root.defineToken<string>()('app:text')
+
+        expectTypeOf(() => root.inject(token)).returns.returns.toEqualTypeOf<Promise<string>>()
+        expectTypeOf(() => root.inject<number>('app:count')).returns.returns.toEqualTypeOf<Promise<number>>()
+        expectTypeOf(app.inject(token)).returns.toEqualTypeOf<Promise<string>>()
+        // @ts-expect-error The branded token supplies string, not number.
+        void (() => root.inject<number>(token))
+        // @ts-expect-error The branded token supplies string, not number.
+        void (() => root.inject$<number>(token))
+        // @ts-expect-error The branded token supplies string, not number.
+        void (() => root.injectAll<number>(token))
+        // @ts-expect-error The branded token supplies string, not number.
+        void (() => root.injectAll$<number>(token))
+        // @ts-expect-error Application overloads must preserve the same branded token type.
+        app.inject<number>(token)
+        app.release()
+    })
+
     it('[PORT #1] 根入口在 Node 環境匯入不觸及 DOM 全域', async () => {
         vi.resetModules()
         const touched: string[] = []
-        const names = ['document', 'window', 'MutationObserver', 'requestAnimationFrame']
+        const names = ['document', 'window', 'Element', 'MutationObserver', 'requestAnimationFrame']
         for (const name of names) {
             Object.defineProperty(globalThis, name, {
                 configurable: true,

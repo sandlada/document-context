@@ -2,7 +2,7 @@
 
 The `application` layer coordinates Phase 2 verbs, session runtimes, dependency injection resolution, and lifecycle state machines.
 
-It implements the composition root and orchestrates domain ports without directly importing infrastructure implementations.
+The root entry at `src/index.ts` wires the default adapters. `createApplication` in this layer accepts domain ports and owns the runtime for one application.
 
 ## Invariants
 
@@ -13,7 +13,7 @@ It implements the composition root and orchestrates domain ports without directl
 
 ## Key Exports
 
-- **Composition Root**: `createApplication`, `Application`, `ApplicationOptions`, `ApplicationLimits`, `ApplicationPorts`.
+- **Application factory**: `createApplication`, `Application`, `ApplicationOptions`, `ApplicationLimits`, `ApplicationPorts`.
 - **Phase 2 Verbs**:
   - `mountSession`, `MountOptions`
   - `provide`, `ProvideOptions`
@@ -24,3 +24,9 @@ It implements the composition root and orchestrates domain ports without directl
   - `onMount`, `onDispose`, `onSuspend`, `onResume`, `onAdopt`
   - `merge`
 - **Isolation & Contracts**: `assertOwnedSession`, `isOwnedSession`, `buildPorts`.
+
+## Runtime ownership
+
+- The application indexes live sessions by host and keyed identity. The lifecycle module rebinds a session while it retains that identity.
+- Each session tracks its current suspend or resume attempt. The suspension pool owns TTL cancellation and eviction order for timed sessions. Pinned sessions stay in the live index until disposal.
+- The singleton registry orders live registrations by token. The owning session caches its scoped and singleton factory results. Resolution walks the scope chain and delegates ownership and cache decisions to those modules.

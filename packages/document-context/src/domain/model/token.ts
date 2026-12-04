@@ -19,7 +19,10 @@ const privateTokenBrand: unique symbol = Symbol('document-context.private-token'
  * At runtime this is the plain token name. The brand only exists so that TypeScript can carry the
  * service type; it is erased at build time.
  */
-export type Token<T> = string & { readonly [tokenBrand]: T }
+export type Token<T> = string & { readonly [tokenBrand]: { readonly value: T } }
+
+/** A string name without a service type. Branded tokens use the typed overload. */
+export type UnbrandedTokenName = string & { readonly [tokenBrand]?: never }
 
 /**
  * A private token.

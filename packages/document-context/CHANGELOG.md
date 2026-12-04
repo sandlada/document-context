@@ -11,9 +11,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Provider factories receive `inject(token)` for runtime-selected single-value dependencies. It detects dependency cycles across asynchronous callbacks within the owning application.
+
+### Removed
+
+- Removed the internal `CacheSlot` type from `./application`. The session that owns the provider manages its cache.
+
 ### Fixed
 
-- A confirmed disconnect during `starting` suspends a keyed session and fulfils `ready` immediately, even when an eager factory is still running. `onMount` does not run after that. `suspensionTtlMs: 0` still disposes instead.
+- A connected host retains its keyed token while recovering. Mounting that token on a second connected host throws `KEYED_CONFLICT`.
+- Remounting from a `suspended` notification resumes the original session and cancels that suspension's TTL. Remounting from inside `onSuspend` waits for the suspend hooks before running `onResume`.
+- Reusing a blueprint on several hosts yields only the first live `multi` singleton registration. When a singleton owner is disposed, the earliest remaining registration takes ownership.
+- A confirmed disconnect during `starting` suspends a keyed session and fulfils `ready` immediately. Recovery waits for eager providers before running skipped mount hooks. Recovery from another Document throws `KEYED_CONFLICT`.
+- Waiting Session injections follow the replacement host after keyed recovery. Element injections continue to observe disconnects while a selected provider is still preparing its value.
+- Context Protocol responses use the same winning singleton as local resolution. Synchronous disposal during an activation callback prevents an announcement or provider listener for the disposed session.
+- SSR resolves missing dependencies immediately even with `wait: true`. Single-value injection rejects with `UNKNOWN_SERVICE`, and multi-value injection resolves to an empty array.
+- Mount cancellation preserves `signal.reason`, including an explicit `null`. The public injection overloads retain branded token types even when the caller supplies a type argument.
 - Subscribing to `lifecycle$` after the session is disposed still delivers the `disposed` event, including its `reason`, and then completes.
 - A `context-request` answer of `undefined` counts as the nearest provider's value. It is no longer treated as "nobody answered".
 - Mounting a keyed session again on the same host after it was suspended resumes that session. It no longer throws `KEYED_CONFLICT`.
@@ -26,7 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `onSuspend` is not invoked when a session moves from `starting` straight to `suspended` during initialization.
 - Pending injections that wait on a `Session` target are rejected with `DISPOSED_SESSION` when that session is disposed.
 - Resuming a keyed session moves its identity onto the new host and removes it from the previous host.
-- `injectAll` on a session target with `{ wait: true }` stays pending until a multi provider appears, instead of fulfilling with `[]`.
+- `injectAll` on a browser session target with `{ wait: true }` stays pending until a multi provider appears.
 - A later singleton registration no longer wins at resolution time: injection uses the first registrant's factory.
 - Cross-bundle `injectAll` reverses host groups only, so registrations on one host keep their blueprint order.
 - Public `provide` / `inject` / `injectAll` and keyed-identity writes reject names that are not `namespace:name` with `TOKEN_INVALID`. Private tokens skip that check.

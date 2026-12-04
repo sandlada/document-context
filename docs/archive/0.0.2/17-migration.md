@@ -245,7 +245,7 @@ await session.ready
 | 2 | **直接傳物件也整份替換** | `update({ count: 1 })` 會刪掉其它鍵 | 同上，或顯式列出全部欄位 | [01-api](./01-api.md) §1.5 |
 | 3 | **`mount` 變成同步** | 舊碼 `const s = await mount(bp)(host)` 改成同步後，`s` 立刻可用但**尚未初始化**；eager 依賴可能還沒建立 | 一律補 `await s.ready`；需要「初始化前就能 `update`」的話，`starting` 期間的 `update` 會被排隊重放 | [02-lifecycle](./02-lifecycle.md) §2.1 |
 | 4 | **`state$` 在會話銷毀時完成** | 對 `0.1.0-alpha.0` 而言**這不是變化**：舊版的 `state$` 在銷毀時本來就完成（`subscribe$` 另外套了 `takeUntil(abort$)`）。但相對 **v0.0.1** 是變化：v0.0.1 的 `subscribe()` 回傳取消函式，文件沒有承諾銷毀時自動解除 | 直接訂 `session.state$` 即可，不需再包一層 `takeUntil`；要提早結束就自己退訂 | [13-reactivity](./13-reactivity.md) §13.2 |
-| 5 | **`state$` 推送是同步的** | 在 `state$` 的回呼裡再 `update` 會造成**同步遞迴** | 在回呼裡攤平：用 `setTimeout`、微任務，或 RxJS 的 `debounceTime` / `audit` | [13-reactivity](./13-reactivity.md) §13.9 |
+| 5 | **`state$` 推送是同步的** | 在 `state$` 回呼內更新會立即寫入，通知排在當前那筆之後 | 呼叫端可以依賴訂閱者看到相同的順序；需要節流時再自行組合 RxJS 運算子 | [13-reactivity](./13-reactivity.md) §13.9 |
 | 6 | **`read` 沒有記憶化承諾** | 舊的 `selectSync` 對每個 curried reader 快取「上一筆 state → 結果」；新 `read` 每次都重新計算 | 需要記憶化就在呼叫端自己加一層（見 [18-recipes](./18-recipes.md) §18.4） | [01-api](./01-api.md) §1.1 |
 | 7 | **`inject` 的目標決定等待規則** | 以 `Session` 為目標時，舊版會等；新版**預設立即拒絕** `UNKNOWN_SERVICE` | 需要等就傳 `{ wait: true }`，或改用元素目標 | [04-promise-lazy](./04-promise-lazy.md) §4.3、§4.5 |
 | 8 | **`injectAll` 的空集合永不結案** | 元素目標上沒有任何 `multi` 註冊時，Promise 不會 fulfill | 需要「拿不到就放棄」時，改以 `Session` 為目標（空結果會 fulfill `[]`），或自行 `inject$` ＋ 退訂 | [04-promise-lazy](./04-promise-lazy.md) §4.5 |

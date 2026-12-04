@@ -36,7 +36,7 @@ sequenceDiagram
 不會發生：
 
 - `onMount`、`onSuspend`、`onResume`
-- 元素目標的晚綁定。伺服器上的 `inject` 以 `Session` 為目標。缺席即 `UNKNOWN_SERVICE`
+- 晚綁定。伺服器上的注入以 `Session` 為目標，單值缺席即拒絕 `UNKNOWN_SERVICE`，多值缺席即回傳 `[]`，包括傳入 `wait: true` 時
 - 跨請求保留暫停表
 - 讀寫儲存、產生或解析 payload
 

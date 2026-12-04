@@ -96,6 +96,9 @@ export function createDomHostAdapter(options?: {
     const observer = createDomObserver(document, scheduler)
 
     const connectivity: ConnectivityPort = {
+        ownerOf(host: Host): Document | undefined {
+            return isDomHost(host) ? host.element.ownerDocument : undefined
+        },
         isConnected(host: Host): boolean {
             return isDomHost(host) ? host.element.isConnected : true
         },

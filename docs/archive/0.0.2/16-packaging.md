@@ -137,8 +137,8 @@
 
 | 面向 | 要求 |
 | :--- | :--- |
-| 根入口在 Node 的行為 | 匯入成功；DOM adapter **不**被求值 |
-| 模組載入順序 | `import` 語句的**求值順序**不得決定 DOM adapter 是否被載入 |
+| 根入口在 Node 的行為 | 匯入成功；模組求值階段不讀取 DOM 全域，也不建立 adapter 或 Application |
+| 模組載入順序 | 調整 `import` 的順序不會引入 DOM 全域存取 |
 | 失敗模式 | Node 端 `import` 根入口後呼叫瀏覽器專屬路徑 → 拋明確錯誤，而不是 `document is not defined` 的意外 |
 | SSR bundle 內容 | 使用者**不應該**被迫把 DOM adapter 打進 SSR bundle |
 
@@ -150,7 +150,7 @@
 2. **動態匯入**：DOM adapter 以 `import()` 邊界隔離，Node 路徑永遠不觸發它。
 3. **能力探測**：Phase 2 的 DOM 相關路徑在使用前檢查環境能力，缺能力時拋明確錯誤。
 
-**不得**採用：把 DOM adapter 靜態匯入根入口再靠 `typeof document === 'undefined'` 掩蓋——那會讓 SSR bundle 仍然包含 DOM adapter，並讓 tree-shaking 失效。
+根入口可以靜態匯入沒有求值副作用的 DOM adapter。環境檢查與 adapter 建立都在呼叫時發生。需要排除 DOM 程式碼的 SSR bundle 使用 §16.3.3.1 所列的子路徑。
 
 ### 16.3.3.1 本代採用：機制 1 + 機制 3
 

@@ -5,7 +5,6 @@
  * that moving a node inside the document does not destroy its session.
  */
 
-import { DocumentContextError } from '../../domain/model/errors'
 import type { ApplicationRuntime } from '../context'
 import type { SessionRuntime } from '../session'
 import { schedulePendingRetry } from '../pending'
@@ -25,6 +24,9 @@ export function watchConnectivity(
 ): () => void {
     const { connectivity } = runtime.ports.host
     return connectivity.subscribe(session.adapterHost, (connected, adoptedDoc) => {
+        if (connected && session.status !== 'suspended') {
+            session.rememberConnectedOwner()
+        }
         if (adoptedDoc !== undefined) {
             void session.runAdoptHooks()
         }
@@ -55,17 +57,13 @@ export function handleConfirmedDisconnect(
     runtime: ApplicationRuntime,
     session: SessionRuntime<any>,
 ): void {
-    if (session.isDisposed || session.status === 'disposed') {
-        return
-    }
-    if (session.status === 'suspended') {
+    if (session.isDisposed) {
         return
     }
     if (session.token !== null) {
         if (session.status === 'starting') {
             // Confirmed disconnect ends initialization now. Waiting for an in-flight eager factory
             // would leave `ready` and the suspension TTL stuck.
-            session.markDisconnected()
             suspendSession(runtime, session)
             if (!session.isDisposed) {
                 session.markReady()
@@ -77,16 +75,4 @@ export function handleConfirmedDisconnect(
         return
     }
     session.dispose('disconnect')
-}
-
-/**
- * The error used when a session loses its host before it finished initializing.
- *
- * @returns The error.
- */
-export function unconnectedHostError(): DocumentContextError {
-    return new DocumentContextError(
-        'UNCONNECTED_HOST',
-        'The host was disconnected while the session was initializing.',
-    )
 }

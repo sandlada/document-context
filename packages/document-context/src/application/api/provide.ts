@@ -26,8 +26,9 @@ export interface ProvideOptions {
      * Caching behaviour of the provided value.
      *
      * - `scoped` (default): one instance per session.
-     * - `singleton`: one instance per `Application`; the first registration wins. A duplicate
-     *   registration emits `SINGLETON_CONFLICT` on `errors$` (non-fatal).
+     * - `singleton`: one instance per `Application`. The earliest live registration owns it and
+     *   its disposal passes ownership to the next registration. A duplicate registration emits
+     *   `SINGLETON_CONFLICT` on `errors$` (non-fatal).
      * - `transient` / `prototype`: a new instance on every injection (same semantics).
      */
     readonly lifecycle?: ProviderLifecycle
@@ -54,6 +55,9 @@ export interface ProvideOptions {
 
 /**
  * Register a dependency on a blueprint.
+ *
+ * Use `uses` and `use` for declared dependencies. When the token is selected at runtime, the
+ * factory's `inject` tool tracks its wait across asynchronous callbacks in the same application.
  *
  * @example
  * ```ts
@@ -84,10 +88,35 @@ export interface ProvideOptions {
  * logger.log('Service initialized successfully')
  * ```
  *
+ * @example
+ * ```ts
+ * import { createContext, defineToken, pipe, provide } from '@sandlada/document-context'
+ * import { createSsrApplication } from '@sandlada/document-context/infrastructure/ssr'
+ *
+ * const regionalLabel = defineToken<string>()('app:regional-label')
+ * const fallbackLabel = defineToken<string>()('app:fallback-label')
+ * const title = defineToken<string>()('app:title')
+ * const blueprint = pipe(
+ *     createContext({ useRegionalLabel: true }),
+ *     provide(regionalLabel, () => 'Dashboard'),
+ *     provide(fallbackLabel, () => 'Home'),
+ *     provide(title, async ({ inject, session }) => {
+ *         const appState = app.read((state: { useRegionalLabel: boolean }) => state)(session)
+ *         return inject(appState.useRegionalLabel ? regionalLabel : fallbackLabel)
+ *     }),
+ * )
+ * const app = createSsrApplication()
+ * const session = app.mount(blueprint)({ kind: 'server' })
+ * await session.ready
+ * console.log(await app.inject(title)(session))
+ * app.release()
+ * ```
+ *
  * @param token - The token to answer to.
  * @param factory - The factory creating the value. May return a promise.
  * @param options - Lifecycle, eagerness, multiplicity and declared dependencies.
  * @returns A blueprint operator.
+ * @throws {@link DocumentContextError} with code `TOKEN_INVALID` for an invalid public token name.
  */
 export function provide<T>(
     token: TokenLike<T>,

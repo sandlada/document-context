@@ -11,6 +11,9 @@ import type { Host } from '../domain/model/session'
 import type { TokenLike } from '../domain/model/token'
 import type { ProviderRegistration } from '../domain/model/blueprint'
 import type { SessionRuntime } from './session'
+import type { Suspensions } from './lifecycle/suspensions'
+import type { SingletonRegistry } from './scopes/singletons'
+import type { TrackedPendingRequest } from './pending'
 
 /** The ports a composition root hands to `createApplication`. */
 export interface ApplicationPorts {
@@ -46,25 +49,6 @@ export const DEFAULT_LIMITS: ApplicationLimits = Object.freeze({
     maxPendingInjections: 1024,
 })
 
-/**
- * The key of a dependency cache.
- *
- * Single-value registrations are cached by token, because the last registration of a token wins.
- * Multi registrations are cached by their registration, because several registrations of the same
- * token coexist and each one owns its value.
- */
-export type ProviderCacheKey = TokenLike | ProviderRegistration
-
-/** A cache slot for a `scoped` or `singleton` dependency. */
-export interface CacheSlot {
-    /** The resolved value, once the factory settled successfully. */
-    value?: unknown
-    /** The in-flight promise, while the factory is running. */
-    promise?: Promise<unknown>
-    /** Whether the value is available. */
-    resolved: boolean
-}
-
 /** The direction `injectAll` walks the scope chain in. */
 export type InjectDirection = 'from-bottom-to-top' | 'from-top-to-bottom'
 
@@ -92,12 +76,6 @@ export interface PendingRequest {
     release(): void
 }
 
-/**
- * The runtime shell of an application.
- *
- * Every piece of mutable state lives here, never at module level: the host index, the keyed
- * suspension table, the singleton slots and the pending injection table.
- */
 /** Probe state for checking whether an external W3C provider sits nearer than a local one. */
 export interface SingleProbeState {
     /** Nearest local session along the host chain where probing must stop. */
@@ -129,34 +107,35 @@ export interface MultiCaptureState {
     readonly foreignBySource: Map<unknown, Extract<MultiCaptureGroup, { readonly kind: 'foreign' }>>
 }
 
+/** Shared state and services for one application instance. */
 export interface ApplicationRuntime {
     /** The ports this application was built with. */
     readonly ports: ApplicationPorts
     /** The application level limits. */
     readonly limits: ApplicationLimits
     /** Sessions by host. */
-    readonly sessions: Map<Host, SessionRuntime<any>>
-    /** Suspended keyed sessions by token. */
-    readonly keyed: Map<string, SessionRuntime<any>>
-    /** Singleton slots by token. */
-    readonly singletons: Map<ProviderCacheKey, CacheSlot>
-    /** The session that registered a singleton token first. */
-    readonly singletonOwners: Map<TokenLike, SessionRuntime<any>>
-    /** The registration that won a singleton token. */
-    readonly singletonRegistrations: Map<TokenLike, ProviderRegistration>
+    readonly sessions: ReadonlyMap<Host, SessionRuntime>
+    /** Find the live owner of a keyed identity, including an in-flight transition. */
+    sessionByKey(token: string): SessionRuntime | undefined
+    /** Suspended session timers and capacity. */
+    readonly suspensions: Suspensions
+    /** The live singleton registrations in application registration order. */
+    readonly singletons: SingletonRegistry
     /** Pending injection requests. */
-    readonly pending: Set<PendingRequest>
+    readonly pending: Set<TrackedPendingRequest>
     /** In-flight single-value probes keyed by request detail. */
     readonly activeSingleProbes: Map<ContextRequestDetail, SingleProbeState>
     /** In-flight multi-value captures keyed by request detail. */
     readonly activeMultiCaptures: Map<ContextRequestDetail, MultiCaptureState>
-    /** The order in which keyed sessions were suspended. */
-    readonly suspendedOrder: string[]
     /** Whether the application was released. */
     readonly released: boolean
-    /** Register a session under its host. */
+    /** Aborts element injections owned by this application when it is released. */
+    readonly releaseSignal: AbortSignal
+    /** Register a session under its host and keyed identity. */
     registerSession(session: SessionRuntime<any>): void
-    /** Remove a session from the host index. */
+    /** Move a session's host binding while retaining its keyed identity. */
+    rebindSession(session: SessionRuntime, host: Host): void
+    /** Drop this session's host and keyed bindings. */
     unregisterSession(session: SessionRuntime<any>): void
     /** Notify observers that the set of sessions changed. */
     notifySessionsChanged(): void
