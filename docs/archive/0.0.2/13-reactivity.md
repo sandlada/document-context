@@ -87,8 +87,9 @@ const subscription = session.errors$.subscribe((error) => {
 | 單值解析成功 | 送出一筆後 `complete()` |
 | 單值解析失敗 | 以錯誤結束（`UNKNOWN_SERVICE` / `DISPOSED_SESSION` / …） |
 | 多值首次得到**非空**陣列 | 送出一筆後 `complete()` |
-| 多值在 `Session` 目標上得到空結果 | 立即以 `[]` 結束——藍圖不會再長出新的註冊 |
-| 多值在元素目標上一直空 | **不結束**，直到目標斷線或所屬會話 `disposed` |
+| 多值在瀏覽器 `Session` 目標上得到空結果 | 預設送出 `[]` 後 `complete()`；`wait: true` 時等待提供者 |
+| 多值在 SSR `Session` 目標上得到空結果 | 送出 `[]` 後 `complete()`，包括 `wait: true` |
+| 多值在元素目標上一直空 | 等待提供者；確認斷線或所屬會話 `disposed` 時依取消規則結束，`wait: true` 可跨越斷線 |
 | 退訂 | `complete()`，不送錯誤 |
 
 空陣列永不結案是刻意的：元素可能在稍後才掛上提供者。代價是呼叫者必須自己退訂。見 [04-promise-lazy](./04-promise-lazy.md) §4.5。

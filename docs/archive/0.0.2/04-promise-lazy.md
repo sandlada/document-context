@@ -94,7 +94,7 @@ provide(profileToken, async ({ inject }) => {
 
 ## 4.5 多值（`injectAll` / `injectAll$`）
 
-只有 **`multi: true`** 的註冊會被收集。單值 `inject` / `inject$` 永遠 **nearest-wins**（作用域鏈上最近的一份 `active` 提供者），**沒有** `direction` 選項。若要「最遠那一個」單值，用 `injectAll` 搭配 `direction: 'from-top-to-bottom'` 再取陣列最後一項（或自行選元素）。
+`injectAll` / `injectAll$` 只收集 **`multi: true`** 的註冊。單值 `inject` / `inject$` 只解析單值池，從作用域鏈選取最近的提供者，沒有 `direction` 選項。若要取得最遠宿主上的第一筆多值註冊，使用 `direction: 'from-top-to-bottom'` 並取陣列第一項。
 
 ```ts
 interface InjectAllOptions {
@@ -121,7 +121,7 @@ await injectAll<Plugin>('app:plugin')(button)
 await injectAll<Plugin>('app:plugin', { direction: 'from-top-to-bottom' })(button)
 ```
 
-`injectAll$` 使用同一組選項；首次得到**非空**陣列後 `complete()`。
+`injectAll$` 使用同一組選項；依下列規則解析出結果後送出陣列，再呼叫 `complete()`。
 
 **等待與結束**
 

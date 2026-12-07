@@ -21,6 +21,23 @@ describe('inject', () => {
         }
     })
 
+    it.each(['inject$', 'injectAll$'] as const)('[RX #6] %s 遇到非法公開名時送出錯誤並關閉訂閱', (verb) => {
+        const { app, adapter } = createTestApplication()
+        const notifications: unknown[] = []
+        const host = adapter.createHost()
+        const stream = verb === 'inject$'
+            ? app.inject$('no-namespace')(host)
+            : app.injectAll$('no-namespace')(host)
+        const subscription = stream.subscribe({
+            next: (value: unknown) => notifications.push(value),
+            error: (error: unknown) => notifications.push(error),
+            complete: () => notifications.push('complete'),
+        })
+
+        expect(notifications).toEqual([expect.objectContaining({ code: 'TOKEN_INVALID' })])
+        expect(subscription.closed).toBe(true)
+    })
+
     it('[API #10] inject 不接受 timeoutMs 或 signal', () => {
         const { app } = createTestApplication()
         app.inject(themeToken, {

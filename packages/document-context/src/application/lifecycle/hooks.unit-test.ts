@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { createContext, pipe, type HookFn } from '../../domain/model/blueprint'
 import { onAdopt, onDispose, onMount, onResume, onSuspend } from '../api/hooks'
@@ -71,6 +72,33 @@ describe('hook execution', () => {
         expect(codes).toContain('HOOK_ERROR')
     })
 
+    it('[LC #9] 非同步銷毀等待另一個 realm 的 Promise 並回報拒絕', async () => {
+        const { app, adapter } = createTestApplication()
+        const failure = new Error('cross-realm dispose failed')
+        let rejectHook!: (reason: Error) => void
+        const result: Promise<void> = runInNewContext(
+            'new Promise((resolve, reject) => capture(reject))',
+            { capture: (reject: typeof rejectHook) => { rejectHook = reject } },
+        )
+        void result.catch(() => undefined)
+        const session = app.mount(
+            pipe(createContext({}), onDispose(() => result)),
+        )(adapter.createHost())
+        await session.ready
+
+        const codes: string[] = []
+        session.errors$.subscribe({
+            next: (error) => codes.push(error.code),
+            complete: () => codes.push('complete'),
+        })
+        const disposed = session[Symbol.asyncDispose]()
+        expect(codes).toEqual([])
+        rejectHook(failure)
+        await disposed
+
+        expect(codes).toEqual(['HOOK_ERROR', 'complete'])
+    })
+
     it('[LC #8] 清理函式排在 onDispose 之前且不因暫停執行', async () => {
         const order: string[] = []
         const blueprint = pipe(
@@ -116,6 +144,20 @@ describe('hook execution', () => {
         expect(session.status).toBe('disposed')
     })
 
+    it('[LC #9] onMount 從另一個 realm 回傳的 Promise 拒絕使 ready 失敗', async () => {
+        const { app, adapter } = createTestApplication()
+        const failure = new Error('cross-realm mount failed')
+        const result: Promise<void> = runInNewContext('Promise.reject(failure)', { failure })
+        // Keep the rejected promise handled even if the hook runner ignores it.
+        void result.catch(() => undefined)
+        const session = app.mount(
+            pipe(createContext({}), onMount(() => result)),
+        )(adapter.createHost())
+
+        await expect(session.ready).rejects.toBe(failure)
+        expect(session.status).toBe('disposed')
+    })
+
     it('[LC #9] onMount 拋出的非 Error 原樣拒絕 ready', async () => {
         const { app, adapter } = createTestApplication()
         const session = app.mount(
@@ -155,6 +197,49 @@ describe('hook execution', () => {
 
         expect(codes).toContain('HOOK_ERROR')
         expect(order).toEqual(['second-suspend'])
+    })
+
+    it.each([
+        { hook: onSuspend, trigger: 'disconnect' },
+        { hook: onAdopt, trigger: 'adopt' },
+    ] as const)('[LC #8] $trigger 等待另一個 realm 的 Promise 後才執行下一個鉤子', async ({ hook, trigger }) => {
+        const { app, adapter } = createTestApplication()
+        const host = adapter.createHost()
+        const order: string[] = []
+        let finish!: () => void
+        let secondRan!: () => void
+        const completed = new Promise<void>((resolve) => { secondRan = resolve })
+        const result: Promise<void> = runInNewContext(
+            'new Promise((resolve) => capture(resolve))',
+            { capture: (resolve: () => void) => { finish = resolve } },
+        )
+        const session = app.mount(
+            pipe(
+                createContext({}),
+                hook(() => {
+                    order.push('first')
+                    return result
+                }),
+                hook(() => {
+                    order.push('second')
+                    secondRan()
+                }),
+            ),
+            { token: 'app:cross-realm-hook' },
+        )(host)
+        await session.ready
+
+        if (trigger === 'disconnect') {
+            adapter.setConnected(host, false)
+        } else {
+            adapter.adopt(host, {})
+        }
+        await adapter.clock.flushMicrotasks()
+        expect(order).toEqual(['first'])
+
+        finish()
+        await completed
+        expect(order).toEqual(['first', 'second'])
     })
 
     it('[LC #8] 會話已 disposed 後不再跑後續 onSuspend', async () => {

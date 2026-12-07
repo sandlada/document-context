@@ -160,8 +160,8 @@ export function injectAllTokens$<T, TTarget = unknown>(
     target: LateTarget<TTarget>,
 ): Observable<T[]> {
     return new Observable<T[]>((subscriber) => {
-        const gate = completeOnUnsubscribe(subscriber)
         const injection = beginInjectAll(runtime, token, options, target)
+        const gate = completeOnUnsubscribe(subscriber)
         injection.promise.then(
             (values) => {
                 if (gate.isFinished() || subscriber.closed) {

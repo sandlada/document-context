@@ -30,7 +30,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `ERR #1` | `UNCONNECTED_HOST` | 瀏覽器中對未連線元素 `mount`；或匿名會話在初始化期間確認斷線 | throw / `ready` 拒絕 | 是 |
 | `ERR #2` | `HOST_INVALID` | 掛載對象不是有效宿主（文字節點、文件片段、非元素）；SSR 應用遇到不支援的宿主；或於無 DOM 環境（如 Node）呼叫依賴瀏覽器 `document` 的根入口動詞／`createApplication` | throw | 是 |
-| `ERR #3` | `TOKEN_INVALID` | token 名稱不符合 `namespace:name` 規則 | throw | 是 |
+| `ERR #3` | `TOKEN_INVALID` | token 名稱不符合 `namespace:name` 規則 | throw / 串流錯誤 | 是 |
 | `ERR #4` | `KEYED_CONFLICT` | 兩個已連線宿主持有同一個 keyed token；或同一宿主的身分衝突 | throw | 是 |
 | `ERR #5` | `SINGLETON_CONFLICT` | 同一 Application 內重複註冊同名 singleton | `errors$` | 否 |
 | `ERR #6` | `UNKNOWN_SERVICE` | `Session` 目標上找不到可解析的單值註冊且未開 `wait`；`uses` 宣告的依賴無法解析；或在 SSR 環境以非 `Session` 目標呼叫 `inject` | Promise 拒絕 / 串流錯誤 / `ready` 拒絕 | 是 |
@@ -61,6 +61,8 @@
 ### `ERR #3` — `TOKEN_INVALID`
 
 `defineToken` 的公開名、`mount` 的 `token` 選項、寫回宿主的鍵值字串，共用同一套驗證規則。**私有 token 不走這條規則**——它的名字僅供除錯。
+
+`inject$` 與 `injectAll$` 在訂閱時驗證公開名。驗證失敗時經由 Observable 的 `error` 通道送出 `TOKEN_INVALID`，並關閉該訂閱。
 
 ### `ERR #4` — `KEYED_CONFLICT`
 

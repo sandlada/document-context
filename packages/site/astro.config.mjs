@@ -117,7 +117,7 @@ export default defineConfig({
                 },
                 starlightTypeDoc({
                     entryPoints,
-                    tsconfig: '../document-context/tsconfig.json',
+                    tsconfig: '../document-context/tsconfig.build.json',
                     output: 'api',
                     typeDoc: {
                         outputFileStrategy: 'modules',

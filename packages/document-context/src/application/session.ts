@@ -362,8 +362,8 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
                 this.cleanups.push(result)
                 continue
             }
-            if (result instanceof Promise) {
-                const tracked: Promise<void> = result.then(
+            if (typeof result?.then === 'function') {
+                const tracked: Promise<void> = Promise.resolve(result).then(
                     () => {
                         if (this.inFlightMount === tracked) {
                             this.inFlightMount = null

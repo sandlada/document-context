@@ -76,8 +76,8 @@ export function settleHooks(
                 }
                 continue
             }
-            if (result instanceof Promise) {
-                return result.then(
+            if (typeof result?.then === 'function') {
+                return Promise.resolve(result).then(
                     () => (session.isDisposed ? undefined : runFrom(cursor + 1) ?? undefined),
                     (error: unknown) => {
                         session.reportError(
@@ -119,9 +119,9 @@ export function runDisposeHooks(session: SessionRuntime<any>): void {
                         }),
                     )
                 }
-            } else if (result instanceof Promise) {
+            } else if (typeof result?.then === 'function') {
                 session.pendingCleanups.push(
-                    reportRejectedHook(session, result, 'Dispose hook failed.'),
+                    reportRejectedHook(session, Promise.resolve(result), 'Dispose hook failed.'),
                 )
             }
         } catch (error) {
@@ -183,7 +183,7 @@ async function invokeHook(
             if (allowCleanup) {
                 session.cleanups.push(result)
             }
-        } else if (result instanceof Promise) {
+        } else if (typeof result?.then === 'function') {
             await result
         }
     } catch (error) {

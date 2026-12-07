@@ -40,7 +40,7 @@ interface ContextMountDetail {
 }
 ```
 
-`resolved` 是**單值請求的終止旗標**：第一個有效回應者把它設為 `true`，後續提供者看到它就跳過。nearest-wins 因此**不依賴 `stopPropagation()`**——第三方在中間節點停止冒泡不會讓依賴解析壞掉。`multi` 請求**不設**這個旗標：要收集全部回應。
+`resolved` 是**單值請求的終止旗標**：第一個有效回應者把它設為 `true`，後續提供者看到它就跳過，事件可繼續冒泡。若第三方在中間節點呼叫 `stopPropagation()`，記憶體索引仍可解析涵蓋的本地提供者；依賴 DOM 事件發現的提供者則可能收不到請求。`multi` 請求保留冒泡以收集全部回應。
 
 ### 10.1.1 `context-request` 的傳遞
 
