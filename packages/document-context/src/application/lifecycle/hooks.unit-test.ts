@@ -2,7 +2,9 @@ import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { createContext, pipe, type HookFn } from '../../domain/model/blueprint'
 import { onAdopt, onDispose, onMount, onResume, onSuspend } from '../api/hooks'
+import type { SessionRuntime } from '../session'
 import { createTestApplication } from '../testing/fakes'
+import { runHooks, settleHooks } from './hooks'
 
 describe('hook execution', () => {
     it('[LC #8] onMount FIFO / onDispose LIFO', async () => {
@@ -306,5 +308,226 @@ describe('hook execution', () => {
 
         app.dispose(session)
         expect(nonMountCleanups).toBe(0)
+    })
+
+    it('[LC #9] onSuspend 非同步拒絕回報 HOOK_ERROR 並繼續執行後續鉤子', async () => {
+        const order: string[] = []
+        const { app, adapter } = createTestApplication()
+        const host = adapter.createHost()
+        const session = app.mount(
+            pipe(
+                createContext({ count: 0 }),
+                onSuspend(() => Promise.reject(new Error('async suspend failed'))),
+                onSuspend(() => {
+                    order.push('second-suspend')
+                }),
+            ),
+            { token: 'app:async-suspend-reject' },
+        )(host)
+        await session.ready
+
+        const codes: string[] = []
+        session.errors$.subscribe((error) => codes.push(error.code))
+
+        adapter.setConnected(host, false)
+        await adapter.clock.flushMicrotasks()
+        await Promise.resolve()
+        await Promise.resolve()
+
+        expect(codes).toContain('HOOK_ERROR')
+        expect(order).toEqual(['second-suspend'])
+    })
+
+    it('[LC #8] 非同步 onSuspend 期間會話被銷毀時不再執行後續鉤子', async () => {
+        const order: string[] = []
+        let resolveSuspend!: () => void
+        let rejectSuspend!: (reason: Error) => void
+        const { app, adapter } = createTestApplication()
+        const host1 = adapter.createHost()
+        const session1 = app.mount(
+            pipe(
+                createContext({ count: 0 }),
+                onSuspend(
+                    () =>
+                        new Promise<void>((resolve) => {
+                            resolveSuspend = resolve
+                        }),
+                ),
+                onSuspend(() => {
+                    order.push('after-resolve')
+                }),
+            ),
+            { token: 'app:dispose-during-resolve' },
+        )(host1)
+        await session1.ready
+
+        adapter.setConnected(host1, false)
+        await adapter.clock.flushMicrotasks()
+        app.dispose(session1)
+        resolveSuspend()
+        await Promise.resolve()
+        await Promise.resolve()
+
+        expect(order).toEqual([])
+
+        const host2 = adapter.createHost()
+        const session2 = app.mount(
+            pipe(
+                createContext({ count: 0 }),
+                onSuspend(
+                    () =>
+                        new Promise<void>((_resolve, reject) => {
+                            rejectSuspend = reject
+                        }),
+                ),
+                onSuspend(() => {
+                    order.push('after-reject')
+                }),
+            ),
+            { token: 'app:dispose-during-reject' },
+        )(host2)
+        await session2.ready
+
+        adapter.setConnected(host2, false)
+        await adapter.clock.flushMicrotasks()
+        app.dispose(session2)
+        rejectSuspend(new Error('late reject'))
+        await Promise.resolve()
+        await Promise.resolve()
+
+        expect(order).toEqual([])
+    })
+
+    it('[LC #8] onMount 途中會話被銷毀時跳過後續 onMount 鉤子', async () => {
+        const order: string[] = []
+        const { app, adapter } = createTestApplication()
+        const session = app.mount(
+            pipe(
+                createContext({ count: 0 }),
+                onMount((current) => {
+                    order.push('first-mount')
+                    app.dispose(current)
+                }),
+                onMount(() => {
+                    order.push('second-mount')
+                }),
+            ),
+        )(adapter.createHost())
+
+        await expect(session.ready).rejects.toMatchObject({ code: 'DISPOSED_SESSION' })
+        expect(order).toEqual(['first-mount'])
+        expect(session.status).toBe('disposed')
+    })
+
+    it('[LC #9] cleanup、同步 onDispose 與 dispose cleanup 拋錯皆回報 HOOK_ERROR 且不中斷其餘清理', async () => {
+        const order: string[] = []
+        const { app, adapter } = createTestApplication()
+        const session = app.mount(
+            pipe(
+                createContext({ count: 0 }),
+                onMount(() => () => {
+                    order.push('cleanup-1')
+                }),
+                onMount(() => () => {
+                    throw new Error('cleanup boom')
+                }),
+                onDispose(() => {
+                    order.push('dispose-1')
+                }),
+                onDispose(() => {
+                    throw new Error('dispose boom')
+                }),
+                onDispose(() => () => {
+                    throw new Error('dispose cleanup boom')
+                }),
+            ),
+        )(adapter.createHost())
+        await session.ready
+
+        const messages: string[] = []
+        session.errors$.subscribe((error) => messages.push(error.message))
+
+        app.dispose(session)
+
+        expect(order).toEqual(['cleanup-1', 'dispose-1'])
+        expect(messages).toEqual([
+            'Cleanup failed.',
+            'Dispose cleanup failed.',
+            'Dispose hook failed.',
+        ])
+    })
+
+    it('[LC #8][LC #9] runHooks 與 settleHooks 直接呼叫涵蓋 fatal、non-fatal 與 cleanup 分支', async () => {
+        const { app, adapter } = createTestApplication()
+        const cleanupCalls: string[] = []
+        const session = app.mount(createContext({ count: 0 }))(adapter.createHost())
+        await session.ready
+        const runtime = session as unknown as SessionRuntime<{ count: number }>
+
+        const codes: string[] = []
+        session.errors$.subscribe((error) => codes.push(error.code))
+
+        // Non-mount runHooks: allowCleanup = false, fatal = false
+        const suspendBlueprint = pipe(
+            createContext({ count: 0 }),
+            onMount(() => undefined),
+            onSuspend((() => () => {
+                cleanupCalls.push('spurious')
+            }) as unknown as HookFn),
+            onSuspend(async () => {
+                await Promise.resolve()
+            }),
+            onSuspend(() => {
+                throw new Error('non-fatal suspend error')
+            }),
+        )
+        const runtimeWithSuspend = Object.create(runtime, {
+            blueprint: { value: suspendBlueprint },
+        }) as SessionRuntime<{ count: number }>
+        await runHooks(runtimeWithSuspend, 'suspend')
+        expect(codes).toContain('HOOK_ERROR')
+        expect(runtime.cleanups).toHaveLength(0)
+
+        // settleHooks with type === 'mount' registers cleanup
+        const mountCleanupBlueprint = pipe(
+            createContext({ count: 0 }),
+            onMount(() => () => {
+                cleanupCalls.push('from-settle')
+            }),
+        )
+        const runtimeWithMount = Object.create(runtime, {
+            blueprint: { value: mountCleanupBlueprint },
+        }) as SessionRuntime<{ count: number }>
+        settleHooks(runtimeWithMount, 'mount')
+        expect(runtime.cleanups).toHaveLength(1)
+
+        // runHooks('mount') when status === 'starting' covers allowCleanup = true, fatal = true, and early return
+        const startingRuntime = Object.create(runtime, {
+            status: { value: 'starting', writable: true },
+            blueprint: {
+                value: pipe(
+                    createContext({ count: 0 }),
+                    onDispose(() => undefined),
+                    onMount(() => () => {
+                        cleanupCalls.push('from-run')
+                    }),
+                    onMount(async () => {
+                        await Promise.resolve()
+                    }),
+                    onMount(() => {
+                        throw new Error('fatal mount error')
+                    }),
+                ),
+            },
+        }) as SessionRuntime<{ count: number }>
+        await expect(runHooks(startingRuntime, 'mount')).rejects.toThrow('fatal mount error')
+        expect(runtime.cleanups).toHaveLength(2)
+
+        // runHooks('mount') returns immediately when status !== 'starting'
+        await runHooks(runtimeWithMount, 'mount')
+        expect(runtime.cleanups).toHaveLength(2)
+
+        app.dispose(session)
+        expect(cleanupCalls).toEqual(['from-run', 'from-settle'])
     })
 })

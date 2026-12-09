@@ -1,9 +1,14 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createContext, pipe } from '../../../src/domain/model/blueprint'
 import { DocumentContextError } from '../../../src/domain/model/errors'
+import type { Host } from '../../../src/domain/model/session'
 import { createApplication } from '../../../src/application/application'
 import { onAdopt } from '../../../src/application/api/hooks'
-import { createDomHostAdapter, KEYED_IDENTITY_ATTRIBUTE } from '../../../src/infrastructure/dom/host-adapter'
+import {
+    createBrowserScheduler,
+    createDomHostAdapter,
+    KEYED_IDENTITY_ATTRIBUTE,
+} from '../../../src/infrastructure/dom/host-adapter'
 
 const created: Element[] = []
 
@@ -142,5 +147,136 @@ describe('dom host adapter', () => {
         expect(host.isConnected).toBe(true)
         expect(session.status).toBe('active')
         expect(adopted).toBe(1)
+    })
+
+    it('exposes DomHost properties, parent chain, native element, and event listeners with AbortSignal', () => {
+        const adapter = createDomHostAdapter()
+        const parentEl = element('section')
+        const childEl = document.createElement('span')
+        parentEl.appendChild(childEl)
+
+        const parentHost = adapter.hostOf(parentEl)
+        const childHost = adapter.hostOf(childEl)
+        expect(adapter.hostOf(childEl)).toBe(childHost)
+        expect(childHost.native()).toBe(childEl)
+        expect(childHost.isConnected).toBe(true)
+        expect(childHost.parent).toBe(parentHost)
+
+        const detachedEl = document.createElement('div')
+        const detachedHost = adapter.hostOf(detachedEl)
+        expect(detachedHost.isConnected).toBe(false)
+        expect(detachedHost.parent).toBeNull()
+
+        let plainCalls = 0
+        const stopPlain = childHost.on('custom-plain', () => {
+            plainCalls += 1
+        })
+        childEl.dispatchEvent(new CustomEvent('custom-plain'))
+        stopPlain()
+        childEl.dispatchEvent(new CustomEvent('custom-plain'))
+        expect(plainCalls).toBe(1)
+
+        const controller = new AbortController()
+        let signalCalls = 0
+        childHost.on(
+            'custom-signal',
+            () => {
+                signalCalls += 1
+            },
+            { signal: controller.signal },
+        )
+        childEl.dispatchEvent(new CustomEvent('custom-signal'))
+        controller.abort()
+        childEl.dispatchEvent(new CustomEvent('custom-signal'))
+        expect(signalCalls).toBe(1)
+
+        adapter.release()
+    })
+
+    it('handles non-DOM hosts gracefully in connectivity and tokens ports', () => {
+        const adapter = createDomHostAdapter()
+        const foreignHost: Host = {
+            kind: 'server',
+            isConnected: true,
+            parent: null,
+            native: () => null,
+            on: () => () => undefined,
+        }
+
+        expect(adapter.connectivity.ownerOf?.(foreignHost)).toBeUndefined()
+        expect(adapter.connectivity.isConnected(foreignHost)).toBe(true)
+
+        const stopConn = adapter.connectivity.subscribe(foreignHost, () => undefined)
+        const stopStruct = adapter.connectivity.subscribeStructure(foreignHost, () => undefined)
+        stopConn()
+        stopStruct()
+
+        const domEl = element('div')
+        const domHost = adapter.hostOf(domEl)
+        expect(adapter.connectivity.ownerOf?.(domHost)).toBe(document)
+        expect(adapter.connectivity.isConnected(domHost)).toBe(true)
+
+        expect(adapter.tokens.read(foreignHost)).toBeNull()
+        adapter.tokens.write(foreignHost, 'app:valid')
+        adapter.tokens.remove(foreignHost, 'app:valid')
+
+        adapter.release()
+    })
+
+    it('throws HOST_INVALID when document is unavailable', () => {
+        vi.stubGlobal('document', undefined)
+        try {
+            expect(() => createDomHostAdapter()).toThrowError(
+                expect.objectContaining({ code: 'HOST_INVALID' }),
+            )
+        } finally {
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('supports browser scheduler microtask, timeout, rAF frame, and microtask fallback frame', async () => {
+        vi.useFakeTimers()
+        try {
+            const scheduler = createBrowserScheduler()
+            const ran: string[] = []
+
+            scheduler.microtask(() => ran.push('micro-run'))
+            const cancelMicro = scheduler.microtask(() => ran.push('micro-cancel'))
+            cancelMicro()
+
+            scheduler.timeout(() => ran.push('timeout-run'), 10)
+            const cancelTimeout = scheduler.timeout(() => ran.push('timeout-cancel'), 10)
+            cancelTimeout()
+
+            scheduler.frame(() => ran.push('raf-run'))
+            const cancelRaf = scheduler.frame(() => ran.push('raf-cancel'))
+            cancelRaf()
+
+            await Promise.resolve()
+            vi.advanceTimersByTime(30)
+
+            expect(ran).toContain('micro-run')
+            expect(ran).toContain('timeout-run')
+            expect(ran).toContain('raf-run')
+            expect(ran).not.toContain('micro-cancel')
+            expect(ran).not.toContain('timeout-cancel')
+            expect(ran).not.toContain('raf-cancel')
+        } finally {
+            vi.useRealTimers()
+        }
+
+        vi.stubGlobal('requestAnimationFrame', undefined)
+        try {
+            const fallbackScheduler = createBrowserScheduler()
+            const fallbackRan: string[] = []
+            fallbackScheduler.frame(() => fallbackRan.push('fallback-run'))
+            const cancelFallback = fallbackScheduler.frame(() => fallbackRan.push('fallback-cancel'))
+            cancelFallback()
+
+            await Promise.resolve()
+            expect(fallbackRan).toEqual(['fallback-run'])
+        } finally {
+            vi.unstubAllGlobals()
+        }
     })
 })

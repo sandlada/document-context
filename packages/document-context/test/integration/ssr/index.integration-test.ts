@@ -1,9 +1,15 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createContext, pipe } from '../../../src/domain/model/blueprint'
+import { DocumentContextError } from '../../../src/domain/model/errors'
 import { defineToken } from '../../../src/domain/model/token'
 import { provide } from '../../../src/application/api/provide'
 import { onDispose, onMount, onResume, onSuspend } from '../../../src/application/api/hooks'
-import { createSsrApplication } from '../../../src/infrastructure/ssr/index'
+import {
+    createServerScheduler,
+    createSsrApplication,
+    createSsrHostAdapter,
+    createSsrPort,
+} from '../../../src/infrastructure/ssr/index'
 import type { ServerHost } from '../../../src/domain/model/session'
 
 const counterToken = defineToken<{ value: number }>('public')('app:counter')
@@ -126,5 +132,103 @@ describe('ssr application', () => {
         expect(() => app.mount(pipe(createContext({})))(serverHost())).toThrowError(
             expect.objectContaining({ code: 'DISPOSED_SESSION' }),
         )
+    })
+
+    it('normalizes placeholder objects idempotently and rejects non-objects', () => {
+        const adapter = createSsrHostAdapter()
+        const placeholder = createSsrPort().createHost()
+
+        const host = adapter.normalize(placeholder)
+        expect(adapter.normalize(placeholder)).toBe(host)
+        expect(host.kind).toBe('server')
+        expect(host.isConnected).toBe(true)
+        expect(host.parent).toBeNull()
+
+        expect(() => host.native()).toThrowError(DocumentContextError)
+        expect(() => host.native()).toThrowError(expect.objectContaining({ code: 'HOST_INVALID' }))
+        expect(() => host.on('click', () => undefined)).toThrowError(
+            expect.objectContaining({ code: 'HOST_INVALID' }),
+        )
+
+        for (const invalid of [null, undefined, 'server', 42]) {
+            expect(() => adapter.normalize(invalid as unknown as ServerHost)).toThrowError(
+                expect.objectContaining({ code: 'HOST_INVALID' }),
+            )
+        }
+    })
+
+    it('handles scope, connectivity, and token operations on server hosts', () => {
+        const adapter = createSsrHostAdapter()
+        const firstPlaceholder = createSsrPort().createHost()
+        const secondPlaceholder = createSsrPort().createHost()
+        const first = adapter.normalize(firstPlaceholder)
+        const second = adapter.normalize(secondPlaceholder)
+
+        expect(adapter.scope.authoritative).toBe(true)
+        expect(adapter.scope.hostOf(null)).toBeNull()
+        expect(adapter.scope.hostOf('not-an-object')).toBeNull()
+        expect(adapter.scope.hostOf({ kind: 'element' })).toBeNull()
+        expect(adapter.scope.hostOf(firstPlaceholder)).toBe(first)
+
+        expect(adapter.scope.contains(first, first)).toBe(true)
+        expect(adapter.scope.contains(first, second)).toBe(false)
+
+        expect(adapter.scope.declarationsOf(first)).toEqual([])
+        const entry = { token: counterToken, owner: {}, multi: false }
+        adapter.scope.declare(first, [entry])
+        expect(adapter.scope.declarationsOf(first)).toEqual([entry])
+        adapter.scope.undeclare(first)
+        expect(adapter.scope.declarationsOf(first)).toEqual([])
+
+        const stopRequest = adapter.scope.onRequest(first, () => undefined)
+        const stopProviderChange = adapter.scope.onProviderChange(() => undefined)
+        adapter.scope.request(first, {
+            context: 'app:counter',
+            callback: () => undefined,
+        })
+        adapter.scope.announce(first, 'mount', null)
+        stopRequest()
+        stopProviderChange()
+
+        expect(adapter.connectivity.isConnected(first)).toBe(true)
+        const stopConnectivity = adapter.connectivity.subscribe(first, () => undefined)
+        const stopStructure = adapter.connectivity.subscribeStructure(first, () => undefined)
+        stopConnectivity()
+        stopStructure()
+
+        expect(adapter.tokens.read(first)).toBeNull()
+        adapter.tokens.write(first, 'app:one')
+        expect(adapter.tokens.read(first)).toBe('app:one')
+        adapter.tokens.remove(first, 'app:other')
+        expect(adapter.tokens.read(first)).toBe('app:one')
+        adapter.tokens.remove(first, 'app:one')
+        expect(adapter.tokens.read(first)).toBeNull()
+    })
+
+    it('supports execution and cancellation on server scheduler', async () => {
+        vi.useFakeTimers()
+        try {
+            const scheduler = createServerScheduler()
+            const ran: string[] = []
+
+            scheduler.microtask(() => ran.push('micro-run'))
+            const cancelMicro = scheduler.microtask(() => ran.push('micro-cancel'))
+            cancelMicro()
+
+            scheduler.frame(() => ran.push('frame-run'))
+            const cancelFrame = scheduler.frame(() => ran.push('frame-cancel'))
+            cancelFrame()
+
+            scheduler.timeout(() => ran.push('timeout-run'), 10)
+            const cancelTimeout = scheduler.timeout(() => ran.push('timeout-cancel'), 10)
+            cancelTimeout()
+
+            await Promise.resolve()
+            vi.advanceTimersByTime(20)
+
+            expect(ran).toEqual(['micro-run', 'frame-run', 'timeout-run'])
+        } finally {
+            vi.useRealTimers()
+        }
     })
 })

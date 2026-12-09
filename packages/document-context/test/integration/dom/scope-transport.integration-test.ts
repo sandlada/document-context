@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createContext, pipe } from '../../../src/domain/model/blueprint'
+import type { Host } from '../../../src/domain/model/session'
 import { defineToken } from '../../../src/domain/model/token'
 import { createApplication } from '../../../src/application/application'
 import { provide } from '../../../src/application/api/provide'
@@ -132,6 +133,48 @@ describe('dom scope transport', () => {
         adapter.release()
         document.dispatchEvent(new CustomEvent(CONTEXT_MOUNT_EVENT, { bubbles: true }))
         expect(calls).toBe(1)
+        adapter.release()
+    })
+
+    it('handles non-DOM hosts and non-element targets safely and supports unsubscribing provider listeners', () => {
+        const adapter = createDomHostAdapter()
+        const domEl = element('div')
+        const domHost = adapter.hostOf(domEl)
+        const foreignHost: Host = {
+            kind: 'server',
+            isConnected: true,
+            parent: null,
+            native: () => null,
+            on: () => () => undefined,
+        }
+
+        expect(adapter.scope.hostOf(null)).toBeNull()
+        expect(adapter.scope.hostOf({})).toBeNull()
+        expect(adapter.scope.hostOf(domEl)).toBe(domHost)
+
+        expect(adapter.scope.contains(foreignHost, domHost)).toBe(false)
+        expect(adapter.scope.contains(domHost, foreignHost)).toBe(false)
+
+        expect(adapter.scope.declarationsOf(foreignHost)).toEqual([])
+        adapter.scope.declare(foreignHost, [{ token: themeToken, owner: {}, multi: false }])
+        expect(adapter.scope.declarationsOf(foreignHost)).toEqual([])
+        adapter.scope.undeclare(foreignHost)
+
+        const stopReq = adapter.scope.onRequest(foreignHost, () => undefined)
+        stopReq()
+        adapter.scope.request(foreignHost, { context: 'app:theme', callback: () => undefined })
+        adapter.scope.announce(foreignHost, 'mount', null)
+
+        let changeCount = 0
+        const stopChange = adapter.scope.onProviderChange(() => {
+            changeCount += 1
+        })
+        document.dispatchEvent(new CustomEvent(CONTEXT_MOUNT_EVENT, { bubbles: true }))
+        expect(changeCount).toBe(1)
+        stopChange()
+        document.dispatchEvent(new CustomEvent(CONTEXT_MOUNT_EVENT, { bubbles: true }))
+        expect(changeCount).toBe(1)
+
         adapter.release()
     })
 })
