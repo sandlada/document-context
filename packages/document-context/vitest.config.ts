@@ -34,10 +34,10 @@ export default defineConfig({
                 'src/**/testing/**'
             ],
             thresholds: {
-                statements: 88,
-                branches: 80,
-                functions: 88,
-                lines: 88
+                statements: 90,
+                branches: 84,
+                functions: 92,
+                lines: 90
             }
         }
     }

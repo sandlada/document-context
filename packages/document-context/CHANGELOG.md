@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-09
+
+Production-readiness release featuring explicit ancestor cycle detection via `tools.inject` without `Error.stack`, `limits` Fail-Fast validation, ES2022 `Error.cause` support, modularized `resolution/` and `lifecycle/` architecture, a Code > Docs pipeline, and 3-engine Playwright & CI/CD release gates.
+
 ### Added
 
 - Provider factories receive `inject(token)` for runtime-selected single-value dependencies. It detects dependency cycles across asynchronous callbacks within the owning application.
@@ -150,6 +154,7 @@ The initial release of the next-generation architecture (`0.0.2-20261105.a`):
 
 The initial release line (`0.0.1-20261008.a`). Archived snapshot preserved in `packages/site/src/content/docs/0.0.1-20261008.a/`.
 
-[Unreleased]: https://github.com/sandlada/document-context/compare/v0.0.2-20261105.a...HEAD
+[Unreleased]: https://github.com/sandlada/document-context/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/sandlada/document-context/compare/v0.0.2-20261105.a...v0.1.0
 [0.0.2-20261105.a]: https://github.com/sandlada/document-context/compare/v0.0.1-20261008.a...v0.0.2-20261105.a
 [0.0.1-20261008.a]: https://github.com/sandlada/document-context/releases/tag/v0.0.1-20261008.a

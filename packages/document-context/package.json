@@ -1,6 +1,6 @@
 {
     "name": "@sandlada/document-context",
-    "version": "0.0.2-20261105.a",
+    "version": "0.1.0",
     "description": "Function-first, DOM-hosted IoC and reactive state library (next generation).",
     "author": "Kai Orion",
     "license": "MIT",

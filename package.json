@@ -1,7 +1,7 @@
 {
     "name": "document-context-workspace",
     "private": true,
-    "version": "0.0.2-20261105.a",
+    "version": "0.1.0",
     "description": "Monorepo for @sandlada/document-context (v0.1 layered architecture).",
     "author": "Kai Orion",
     "license": "MIT",
