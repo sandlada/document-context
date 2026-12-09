@@ -3,13 +3,10 @@ import { createContext, pipe } from '../domain/model/blueprint'
 import { defineToken } from '../domain/model/token'
 import type { ContextRequestDetail } from '../domain/ports/scope-transport'
 import { provide } from './api/provide'
-import {
-    createRequestHandler,
-    detectUsesCycle,
-    joinsInFlight,
-    resolveProviderValue,
-    resolveUsedValue,
-} from './resolver'
+import { resolveProviderValue, resolveUsedValue } from './resolution/factory-runner'
+import { joinsInFlight } from './resolution/locator'
+import { createRequestHandler } from './resolution/request-handler'
+import { detectUsesCycle } from './resolution/uses-graph'
 import type { SessionRuntime } from './session'
 import { createTestApplication } from './testing/fakes'
 

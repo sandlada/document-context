@@ -18,13 +18,9 @@ import type { SessionRuntime } from '../session'
 import { assertOwnedSession } from '../application/isolation'
 import { createPendingRequest, retryPendingRequest } from '../pending'
 import { followInjectionTarget } from '../injection-target'
-import {
-    dispatchRequest,
-    findInFlightRegistration,
-    joinsInFlight,
-    locateSingle,
-    resolveSingleCandidate,
-} from '../resolver'
+import { resolveSingleCandidate } from '../resolution/factory-runner'
+import { findInFlightRegistration, joinsInFlight, locateSingle } from '../resolution/locator'
+import { dispatchRequest } from '../resolution/protocol-bridge'
 import { completeOnUnsubscribe } from './complete-on-unsubscribe'
 
 /** Options for `inject` / `inject$`. */

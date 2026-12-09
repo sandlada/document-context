@@ -6,33 +6,22 @@
  */
 
 import { DocumentContextError } from '../domain/model/errors'
-import type { Blueprint, HookRegistration, ProviderRegistration } from '../domain/model/blueprint'
+import type { Blueprint, ProviderRegistration } from '../domain/model/blueprint'
 import type { ProviderDeclaration } from '../domain/ports/scope-transport'
 import { sessionBrand, type Host, type Session } from '../domain/model/session'
 import type { DisposalReason, LifecycleEvent, SessionStatus } from '../domain/model/lifecycle'
 import type { TokenLike } from '../domain/model/token'
 import type { Observable } from 'rxjs'
-import { createStateStream, type StateStream } from './streams/state'
-import { createErrorStream, type ErrorStream } from './streams/errors'
-import { createLifecycleStream, type LifecycleStream } from './streams/lifecycle'
 import { runCleanups, runDisposeHooks, runHooks } from './lifecycle/hooks'
+import { SessionHostBinding } from './lifecycle/host-binding'
+import { MountHookRunner } from './lifecycle/mount-hook-runner'
+import { ProviderPreparationRunner } from './lifecycle/provider-preparation'
 import type { KeyedTransition } from './lifecycle/resume'
 import type { KeyedSession } from './lifecycle/suspensions'
-import { assertUsesResolvable, createRequestHandler, detectUsesCycle, resolveProviderValue } from './resolver'
 import { ProviderCache } from './scopes/provider-cache'
 import type { ProviderWait } from './scopes/provider-waits'
+import { SessionStreams } from './streams/session-streams'
 import type { ApplicationRuntime } from './context'
-
-type ProviderPreparationStage =
-    | { kind: 'idle' }
-    | { kind: 'waiting'; done: Promise<void> }
-    | { kind: 'failed'; error: unknown }
-
-interface ProviderPreparation {
-    readonly eager: readonly ProviderRegistration[]
-    next: number
-    stage: ProviderPreparationStage
-}
 
 /**
  * The internal session object.
@@ -74,28 +63,15 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
     readonly pendingCleanups: Promise<unknown>[] = []
 
     private readonly runtime: ApplicationRuntime
-    private readonly hostFacade: Host
-    private rawHost: Host
-    private connectedOwner: object | undefined
+    private readonly hostBinding: SessionHostBinding
+    private readonly providerPreparation: ProviderPreparationRunner
+    private readonly mountHookRunner: MountHookRunner
+    private readonly streams: SessionStreams<S>
     private currentStatus: SessionStatus = 'starting'
     /** Identity and retention of a keyed session. */
     readonly keyed: KeyedSession | null
     /** In-flight hooks from a keyed suspend or resume. */
     keyedTransition: KeyedTransition | undefined
-    private readonly stateStream: StateStream<S>
-    private readonly errorStream: ErrorStream
-    private readonly lifecycleStream: LifecycleStream
-    private readonly readyPromise: Promise<void>
-    private settleReady: (() => void) | null = null
-    private failReady: ((error: unknown) => void) | null = null
-    private providerPreparation: ProviderPreparation | undefined
-    private readonly mountHooks: readonly HookRegistration[]
-    private mountHookIndex = 0
-    private inFlightMount: Promise<void> | null = null
-    private hasMountFailure = false
-    private mountFailureError: unknown = undefined
-    private detachConnectivity: (() => void) | null = null
-    private detachRequestHandler: (() => void) | null = null
     private readonly leaveStartingCleanups: (() => void)[] = []
 
     constructor(
@@ -106,32 +82,11 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
     ) {
         this.runtime = runtime
         this.blueprint = blueprint
-        this.mountHooks = blueprint.hooks.filter((hook) => hook.type === 'mount')
-        this.rawHost = rawHost
-        this.rememberConnectedOwner()
+        this.hostBinding = new SessionHostBinding(runtime, rawHost)
+        this.providerPreparation = new ProviderPreparationRunner(this)
+        this.mountHookRunner = new MountHookRunner(this)
+        this.streams = new SessionStreams(blueprint.state)
         this.keyed = keyed
-        this.stateStream = createStateStream(blueprint.state)
-        this.errorStream = createErrorStream()
-        this.lifecycleStream = createLifecycleStream()
-        this.readyPromise = new Promise<void>((resolve, reject) => {
-            this.settleReady = resolve
-            this.failReady = reject
-        })
-        // Never surface an unhandled rejection when nobody awaits `ready`.
-        this.readyPromise.catch(() => undefined)
-
-        const self = this
-        this.hostFacade = {
-            kind: rawHost.kind,
-            get isConnected(): boolean {
-                return self.rawHost.isConnected
-            },
-            get parent(): Host | null {
-                return self.rawHost.parent
-            },
-            native: () => self.rawHost.native(),
-            on: (type, listener, options) => self.rawHost.on(type, listener, options),
-        }
     }
 
     /** The public session handle. */
@@ -141,23 +96,22 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
 
     /** The stable host facade. */
     get host(): Host {
-        return this.hostFacade
+        return this.hostBinding.facade
     }
 
     /** The adapter host the session is currently bound to. */
     get adapterHost(): Host {
-        return this.rawHost
+        return this.hostBinding.adapterHost
     }
 
     /** Keep the last connected environment across adoption and suspension. */
     rememberConnectedOwner(): void {
-        this.connectedOwner = this.runtime.ports.host.connectivity.ownerOf?.(this.rawHost)
+        this.hostBinding.rememberConnectedOwner()
     }
 
     /** Check whether a replacement is in the same environment as the last connected host. */
     canRecoverOn(host: Host): boolean {
-        const owner = this.runtime.ports.host.connectivity.ownerOf?.(host)
-        return this.connectedOwner === undefined || owner === undefined || this.connectedOwner === owner
+        return this.hostBinding.canRecoverOn(host)
     }
 
     /** The application runtime that owns this session. */
@@ -177,22 +131,22 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
 
     /** Resolves once initialization finished. */
     get ready(): Promise<void> {
-        return this.readyPromise
+        return this.streams.ready
     }
 
     /** The state stream. */
     get state$(): Observable<S> {
-        return this.stateStream.observable
+        return this.streams.state$
     }
 
     /** The error stream. */
     get errors$(): Observable<DocumentContextError> {
-        return this.errorStream.observable
+        return this.streams.errors$
     }
 
     /** The lifecycle stream. */
     get lifecycle$(): Observable<LifecycleEvent> {
-        return this.lifecycleStream.observable
+        return this.streams.lifecycle$
     }
 
     /** The abort signal of this session. */
@@ -205,15 +159,11 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
 
     /** The current state snapshot. */
     snapshot(): S {
-        return this.stateStream.current()
+        return this.streams.snapshot()
     }
 
     /**
      * Apply an update.
-     *
-     * During `starting` the update is applied immediately: the seed already landed when the
-     * session was mounted, so the new snapshot is ordered after the seed and before the eager
-     * dependencies.
      *
      * @param updater - The updater. Must be synchronous.
      * @returns `false` when the session is disposed, `true` otherwise.
@@ -226,19 +176,14 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
         return true
     }
 
-    /**
-     * Apply an update immediately, bypassing the `starting` queue.
-     *
-     * @param updater - The updater.
-     */
+    /** Apply an update immediately, bypassing the `starting` queue. */
     applyUpdate(updater: (state: S) => S): void {
-        const next = updater(this.stateStream.current())
-        this.stateStream.push(next)
+        this.streams.applyUpdate(updater)
     }
 
     /** Push a non-fatal error into `errors$`. */
     reportError(error: DocumentContextError): void {
-        this.errorStream.push(error)
+        this.streams.reportError(error)
     }
 
     /** The dependency node for one registration in this session. */
@@ -253,182 +198,46 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
 
     /** Prepare providers in order, sharing work already started before a host change. */
     prepareProviders(): Promise<void> | undefined {
-        if (!this.canPrepareProviders()) {
-            return undefined
-        }
-        const preparation = this.providerPreparation ??= this.planProviders()
-        if (preparation.stage.kind === 'failed') {
-            throw preparation.stage.error
-        }
-        if (preparation.stage.kind === 'waiting') {
-            return preparation.stage.done.then(() => this.prepareProviders())
-        }
-        if (preparation.next === preparation.eager.length) {
-            return undefined
-        }
-        const done = this.prepareEagerProviders(preparation).then(
-            () => { preparation.stage = { kind: 'idle' } },
-            (error: unknown) => {
-                preparation.stage = { kind: 'failed', error }
-                throw error
-            },
-        )
-        preparation.stage = { kind: 'waiting', done }
-        return done
+        return this.providerPreparation.prepare()
     }
 
-    private planProviders(): ProviderPreparation {
-        if (detectUsesCycle(this.blueprint.providers)) {
-            throw new DocumentContextError(
-                'CIRCULAR_DEPENDENCY',
-                'The declared dependencies of this blueprint contain a cycle.',
-            )
-        }
-        assertUsesResolvable(this.runtime, this)
-        return {
-            eager: this.blueprint.providers.filter((registration) => registration.eager),
-            next: 0,
-            stage: { kind: 'idle' },
-        }
-    }
-
-    private canPrepareProviders(): boolean {
-        return !this.isDisposed
-            && (this.status !== 'suspended' || this.keyedTransition?.kind === 'resuming')
-            && this.runtime.ports.host.connectivity.isConnected(this.rawHost)
-    }
-
-    private async prepareEagerProviders(preparation: ProviderPreparation): Promise<void> {
-        while (this.canPrepareProviders()) {
-            const registration = preparation.eager[preparation.next]
-            if (registration === undefined) {
-                return
-            }
-            if (this.runtime.singletons.accepts(this, registration)) {
-                await resolveProviderValue(this.runtime, this, registration)
-            }
-            preparation.next += 1
-        }
-    }
-
-    /**
-     * Run the `onMount` hooks once during initial `starting` phase.
-     *
-     * @returns A promise that settles when every hook settled or initialization left `starting`.
-     */
+    /** Run the `onMount` hooks once during initial `starting` phase. */
     async runMountHooks(): Promise<void> {
-        const pending = this.stepMountHooks(true)
-        if (pending !== undefined) {
-            await pending
-        }
+        await this.mountHookRunner.runWhileStarting()
     }
 
-    /**
-     * Run any skipped or in-flight `onMount` hooks at most once.
-     *
-     * Synchronous hooks finish before this returns. An already in-flight or newly started async
-     * hook is awaited before the next hook starts, keeping registration order.
-     *
-     * @returns A promise when a hook returned or is still awaiting one. `undefined` when every
-     * hook has already finished.
-     * @throws The synchronous or prior deferred error from a hook.
-     */
+    /** Run any skipped or in-flight `onMount` hooks at most once. */
     runMountHooksSync(): Promise<void> | undefined {
-        return this.stepMountHooks(false)
-    }
-
-    private stepMountHooks(onlyWhileStarting: boolean): Promise<void> | undefined {
-        if (this.hasMountFailure) {
-            throw this.mountFailureError
-        }
-        if (this.inFlightMount !== null) {
-            return this.inFlightMount.then(() => this.advanceMountHooks(onlyWhileStarting))
-        }
-        return this.advanceMountHooks(onlyWhileStarting)
-    }
-
-    private advanceMountHooks(onlyWhileStarting: boolean): Promise<void> | undefined {
-        while (this.mountHookIndex < this.mountHooks.length) {
-            if (this.isDisposed || (onlyWhileStarting && this.currentStatus !== 'starting')) {
-                return undefined
-            }
-            const registration = this.mountHooks[this.mountHookIndex]
-            this.mountHookIndex += 1
-            if (registration === undefined) {
-                continue
-            }
-            const result = registration.hook(this)
-            if (typeof result === 'function') {
-                this.cleanups.push(result)
-                continue
-            }
-            if (typeof result?.then === 'function') {
-                const tracked: Promise<void> = Promise.resolve(result).then(
-                    () => {
-                        if (this.inFlightMount === tracked) {
-                            this.inFlightMount = null
-                        }
-                        return this.advanceMountHooks(onlyWhileStarting)
-                    },
-                    (error: unknown) => {
-                        this.hasMountFailure = true
-                        this.mountFailureError = error
-                        if (this.inFlightMount === tracked) {
-                            this.inFlightMount = null
-                        }
-                        throw error
-                    },
-                )
-                this.inFlightMount = tracked
-                return tracked
-            }
-        }
-        return undefined
+        return this.mountHookRunner.runRemainingSync()
     }
 
     /** Whether all `onMount` hooks have finished running. */
     get didRunMountHooks(): boolean {
-        return this.mountHookIndex >= this.mountHooks.length && this.inFlightMount === null
+        return this.mountHookRunner.didFinish
     }
 
-    /**
-     * Run the `onSuspend` hooks.
-     *
-     * @returns A promise that settles when every hook settled.
-     */
+    /** Run the `onSuspend` hooks. */
     async runSuspendHooks(): Promise<void> {
         await runHooks(this, 'suspend')
     }
 
-    /**
-     * Run the `onResume` hooks.
-     *
-     * @returns A promise that settles when every hook settled.
-     */
+    /** Run the `onResume` hooks. */
     async runResumeHooks(): Promise<void> {
         await runHooks(this, 'resume')
     }
 
-    /**
-     * Run the `onAdopt` hooks.
-     *
-     * @returns A promise that settles when every hook settled.
-     */
+    /** Run the `onAdopt` hooks. */
     async runAdoptHooks(): Promise<void> {
         if (this.currentStatus !== 'active') {
             return
         }
-        this.lifecycleStream.transition({ type: 'active' }, { type: 'adopted' })
+        this.streams.transition({ type: 'active' }, { type: 'adopted' })
         await runHooks(this, 'adopt')
     }
 
-    /**
-     * Mark the session as ready.
-     */
+    /** Mark the session as ready. */
     markReady(): void {
-        this.settleReady?.()
-        this.settleReady = null
-        this.failReady = null
+        this.streams.markReady()
     }
 
     /**
@@ -438,28 +247,15 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
      * @returns `true` if `ready` had not settled yet and received the failure, `false` otherwise.
      */
     fail(error: unknown): boolean {
-        const hadPendingReady = this.failReady !== null
-        this.failReady?.(error)
-        this.failReady = null
-        this.settleReady = null
-        return hadPendingReady
+        return this.streams.fail(error)
     }
 
-    /**
-     * Bind the session to a different host (keyed resuscitation).
-     *
-     * @param host - The new adapter host.
-     */
+    /** Bind the session to a different host (keyed resuscitation). */
     rebind(host: Host): void {
-        this.rawHost = host
-        this.rememberConnectedOwner()
+        this.hostBinding.rebind(host)
     }
 
-    /**
-     * The provider declarations of this session for the Context Protocol bus.
-     *
-     * @returns The declarations.
-     */
+    /** The provider declarations of this session for the Context Protocol bus. */
     declarations(): readonly ProviderDeclaration[] {
         return this.blueprint.providers.map((registration) => ({
             token: registration.token,
@@ -468,35 +264,24 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
         }))
     }
 
-    /**
-     * Make the session answer `context-request` events.
-     */
+    /** Make the session answer `context-request` events. */
     attachContextRequest(): void {
-        this.detachContextRequest()
-        this.detachRequestHandler = this.runtime.ports.host.scope.onRequest(
-            this.rawHost,
-            createRequestHandler(this.runtime, this),
-        )
+        this.hostBinding.attachContextRequest(this)
     }
 
-    /**
-     * Stop answering `context-request` events.
-     */
+    /** Stop answering `context-request` events. */
     detachContextRequest(): void {
-        this.detachRequestHandler?.()
-        this.detachRequestHandler = null
+        this.hostBinding.detachContextRequest()
     }
 
-    /**
-     * Move the session to `suspended`.
-     */
+    /** Move the session to `suspended`. */
     markSuspended(): void {
         if (this.currentStatus !== 'active' && this.currentStatus !== 'starting') {
             return
         }
         this.currentStatus = 'suspended'
         this.runLeaveStartingCleanups()
-        this.lifecycleStream.transition({ type: 'suspended' }, { type: 'suspended' })
+        this.streams.transition({ type: 'suspended' }, { type: 'suspended' })
     }
 
     /**
@@ -507,7 +292,7 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
     activate(resumed = false): void {
         this.currentStatus = 'active'
         this.runLeaveStartingCleanups()
-        this.lifecycleStream.transition(
+        this.streams.transition(
             { type: 'active' },
             resumed ? { type: 'resumed' } : { type: 'active' },
         )
@@ -515,27 +300,18 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
             return
         }
         const scope = this.runtime.ports.host.scope
-        scope.declare(this.rawHost, this.declarations())
+        scope.declare(this.adapterHost, this.declarations())
         this.attachContextRequest()
-        scope.announce(this.rawHost, 'mount', this.token)
+        scope.announce(this.adapterHost, 'mount', this.token)
         this.runtime.notifySessionsChanged()
     }
 
-    /**
-     * Remember the cancellation handle of the connectivity watcher.
-     *
-     * @param cancel - The cancellation handle.
-     */
+    /** Remember the cancellation handle of the connectivity watcher. */
     setConnectivityWatcher(cancel: () => void): void {
-        this.detachConnectivity?.()
-        this.detachConnectivity = cancel
+        this.hostBinding.setConnectivityWatcher(cancel)
     }
 
-    /**
-     * Register a cleanup that runs when the session leaves the `starting` status.
-     *
-     * @param cleanup - The cleanup callback.
-     */
+    /** Register a cleanup that runs when the session leaves the `starting` status. */
     onLeaveStarting(cleanup: () => void): void {
         this.leaveStartingCleanups.push(cleanup)
     }
@@ -543,7 +319,7 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
     private runLeaveStartingCleanups(): void {
         // Initialization buffering ends with `starting`. A subscriber that attaches afterwards
         // only sees new errors.
-        this.errorStream.stopBuffering()
+        this.streams.stopErrorBuffering()
         for (const cleanup of this.leaveStartingCleanups.splice(0)) {
             cleanup()
         }
@@ -584,13 +360,11 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
         this.abortController.abort(
             new DocumentContextError('DISPOSED_SESSION', 'The session was disposed.'),
         )
-        this.detachConnectivity?.()
-        this.detachConnectivity = null
-        this.detachContextRequest()
+        this.hostBinding.dispose()
 
         const scope = this.runtime.ports.host.scope
-        scope.undeclare(this.rawHost)
-        scope.announce(this.rawHost, 'dispose', this.token)
+        scope.undeclare(this.adapterHost)
+        scope.announce(this.adapterHost, 'dispose', this.token)
 
         this.runtime.unregisterSession(this)
         this.runtime.singletons.remove(this)
@@ -600,55 +374,25 @@ export class SessionRuntime<S = any> implements Session<S, Host> {
         }
         this.providerWaits.clear()
         if (this.token !== null) {
-            this.runtime.ports.host.tokens.remove(this.rawHost, this.token)
+            this.runtime.ports.host.tokens.remove(this.adapterHost, this.token)
         }
 
         // Cleanups first (LIFO), then the dispose hooks (LIFO).
         runCleanups(this)
         runDisposeHooks(this)
 
-        this.stateStream.complete()
-        this.lifecycleStream.transition(
-            { type: 'disposed', reason },
-            { type: 'disposed', reason },
-        )
-        this.lifecycleStream.complete()
-
-        if (this.pendingCleanups.length === 0) {
-            this.errorStream.complete()
-        } else {
-            void Promise.allSettled(this.pendingCleanups).then(() => {
-                this.errorStream.complete()
-            })
-        }
-
+        this.streams.complete(reason, this.pendingCleanups)
         this.runtime.notifySessionsChanged()
     }
 
-    /**
-     * Wait for the asynchronous cleanup of this session to settle.
-     */
+    /** Wait for the asynchronous cleanup of this session to settle. */
     async waitForCleanup(): Promise<void> {
         await Promise.allSettled(this.pendingCleanups)
     }
 
-    /**
-     * Register the disposal hook of this session with the runtime.
-     */
+    /** Register the disposal hook of this session with the runtime. */
     [Symbol.asyncDispose](): Promise<void> {
         this.dispose('explicit')
         return this.waitForCleanup()
-    }
-
-    /**
-     * The provider registrations of this session for a token, last registration first.
-     *
-     * @param token - The token.
-     * @returns The matching registrations in blueprint order.
-     */
-    registrationsFor(token: TokenLike): readonly ProviderRegistration[] {
-        return this.blueprint.providers.filter(
-            (registration) => registration.token === token,
-        )
     }
 }

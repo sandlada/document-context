@@ -12,7 +12,7 @@
 import { Observable } from 'rxjs'
 import type { Session } from '../../domain/model/session'
 import type { ApplicationRuntime } from '../context'
-import { chainFrom } from '../resolver'
+import { chainFrom } from '../resolution/locator'
 
 /** @see Application.sessionAt */
 export function sessionAt(
