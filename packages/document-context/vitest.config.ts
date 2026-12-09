@@ -28,11 +28,17 @@ export default defineConfig({
         ],
         coverage: {
             provider: 'v8',
-            reporter: ['json', 'html'],
+            reporter: ['text-summary', 'json', 'html'],
             exclude: [
                 'src/testing/**',
                 'src/**/testing/**'
-            ]
+            ],
+            thresholds: {
+                statements: 88,
+                branches: 80,
+                functions: 88,
+                lines: 88
+            }
         }
     }
 })

@@ -17,8 +17,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  typecheck:
-    name: TypeCheck
+  typecheck-and-examples:
+    name: TypeCheck & Examples
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -47,8 +47,11 @@ jobs:
       - name: Run test typecheck
         run: pnpm run typecheck:test
 
-  test:
-    name: Test
+      - name: Verify TSDoc examples
+        run: pnpm --filter @sandlada/document-context verify:examples
+
+  test-coverage:
+    name: Test & Coverage
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -68,11 +71,38 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Run unit, integration, and e2e tests
-        run: pnpm test
+      - name: Run unit, integration, and e2e tests with coverage
+        run: pnpm --filter @sandlada/document-context exec vitest run --coverage
 
-  build:
-    name: Build
+  test-browser:
+    name: Browser Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.14.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browsers
+        run: pnpm --filter @sandlada/document-context exec playwright install --with-deps
+
+      - name: Run browser tests
+        run: pnpm run test:browser
+
+  build-and-pack:
+    name: Build & Pack
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -110,3 +140,34 @@ jobs:
           test -f $PKG/build/infrastructure/ssr/index.js
           test -f $PKG/build/infrastructure/ssr/index.d.ts
           test ! -e $PKG/build/infrastructure/storage
+
+      - name: Verify package tarball
+        working-directory: packages/document-context
+        run: npm pack --dry-run
+
+      - name: Lint package exports
+        run: npx --yes publint packages/document-context
+
+  site-verify:
+    name: Site Verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.14.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Sync and verify documentation site
+        run: pnpm run site:sync && pnpm run site:verify
