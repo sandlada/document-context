@@ -32,7 +32,26 @@ import {
 
 const repositoryFileURL = (file) => `${repositoryUrl}/blob/main/${file}`;
 
-const narrativeDocuments = [];
+const narrativeDocuments = [
+    {
+        source: 'docs/core-concepts.md',
+        target: 'src/content/docs/core-concepts.md',
+        description:
+            'Two-phase blueprints, data-last curried verbs, tokens, and provider lifecycles.',
+    },
+    {
+        source: 'docs/lifecycles.md',
+        target: 'src/content/docs/lifecycles.md',
+        description:
+            'Session states, disconnect detection, keyed suspension, and lifecycle hooks.',
+    },
+    {
+        source: 'docs/w3c-protocol.md',
+        target: 'src/content/docs/w3c-protocol.md',
+        description:
+            'Cross-Shadow-DOM and cross-bundle dependency resolution via the W3C Context Protocol.',
+    },
+];
 
 function specDocuments() {
     return modules.flatMap((module) => {
@@ -153,7 +172,7 @@ function mapRepositoryTarget(file) {
         return `/${narrative[1]}/`;
     }
 
-    const spec = file.match(/^(?:packages\/document-context\/)?src\/([a-z-]+)\/README\.md$/);
+    const spec = file.match(/^(?:packages\/document-context\/)?src\/([a-z0-9/-]+)\/README\.md$/);
 
     if (spec) {
         return `/specs/${spec[1]}/`;

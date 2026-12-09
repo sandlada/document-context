@@ -59,10 +59,10 @@ const moduleRegistry = [
     {
         name: 'infrastructure/ssr',
         specDescription:
-            'SSR serialization, null host, and hydration payload resolution.',
+            'Per-request SSR application, server placeholder host, and in-memory scope transport.',
         apiTitle: 'Infrastructure: SSR',
         apiDescription:
-            'Serialize and restore session state across server render and client hydration.',
+            'createSsrApplication, ServerHost, and SSR port/scheduler helpers for isolated server execution.',
     },
 ];
 
