@@ -56,7 +56,7 @@ const count = read<AppState, number>((s) => s.count)(session)
 console.log('Current count:', count)
 ```
 
-Detaching the node tears the session down; a keyed session (`mount(blueprint, { token: 'counter-box' })`)
+Detaching the node tears the session down; a keyed session (`mount(blueprint, { token: 'app:counter-box' })`)
 instead suspends for a grace period (`suspensionTtlMs`, default 5000ms) and resuscitates with full state
 when the same key is mounted on a replacement node.
 

@@ -3,11 +3,11 @@
 ![npm version](https://img.shields.io/npm/v/@sandlada/document-context?label=NPM%20Version&labelColor=%23223625&color=%23a0fab0)
 ![GitHub License](https://img.shields.io/github/license/sandlada/document-context?label=License&labelColor=%23223625&color=%23a0fab0)
 
-Function-first IoC and reactive state anchored to **physical DOM hosts**: a **two-phase** blueprint → `mount` model, **data-last verbs**, and a **ports composition root**. The next generation (`0.1.x`) is a from-scratch reimplementation; its design corpus is the single source of truth.
+Function-first IoC and reactive state anchored to **physical DOM hosts**: a **two-phase** blueprint → `mount` model, **data-last verbs**, and a **ports composition root**. Full documentation lives at [document-context.sandlada.com](https://document-context.sandlada.com/).
 
 > **Status — `0.0.2-20261105.a`**
 >
-> The design corpus in [`docs/archive/0.0.2`](../../docs/archive/0.0.2/README.md) defines the contract. The test suite covers the domain, application and infrastructure layers with Vitest and exercises browser-specific behavior with Playwright.
+> The implementation, TypeScript types, TSDoc, and test suite are the single source of truth; historical design notes live in [`docs/archive/0.0.2`](https://github.com/sandlada/document-context/blob/main/docs/archive/0.0.2/README.md). The test suite covers the domain, application, and infrastructure layers with Vitest and exercises browser-specific behavior with Playwright.
 
 ---
 
@@ -33,7 +33,7 @@ RxJS carries state, errors and lifecycle as streams (required peer dependency). 
 | 6 | **DOM writes are the caller's** — the library provides state and lifecycle, not a projection DSL. |
 | 7 | **Tokens are strings** — a public token's runtime identity is `namespace:name`, so separate bundles and `<script>` tags interoperate without a shared import. |
 
-Full rationale: [`docs/archive/0.0.2/00-overview.md`](../../docs/archive/0.0.2/00-overview.md).
+Full rationale: [Core Concepts](https://document-context.sandlada.com/core-concepts/) (and historical notes in [`docs/archive/0.0.2/00-overview.md`](https://github.com/sandlada/document-context/blob/main/docs/archive/0.0.2/00-overview.md)).
 
 ## API at a glance
 
@@ -88,7 +88,7 @@ subscribe$((state) => {
 | Dispose | `dispose(session)` / `await session[Symbol.asyncDispose]()` |
 | Composition root | `createApplication(options?)` (root) / `createApplication(ports)` (`./application`) |
 
-Normative details: [`docs/archive/0.0.2/01-api.md`](../../docs/archive/0.0.2/01-api.md).
+Normative API reference: [document-context.sandlada.com/api](https://document-context.sandlada.com/api/) (and historical notes in [`docs/archive/0.0.2/01-api.md`](https://github.com/sandlada/document-context/blob/main/docs/archive/0.0.2/01-api.md)).
 
 ### Keyed recovery and provider lifetimes
 
@@ -117,7 +117,7 @@ The export map is fixed; there is **no** `./infrastructure/storage` in this gene
 | `@sandlada/document-context/infrastructure/dom` | DOM adapters (`createDomHostAdapter`) |
 | `@sandlada/document-context/infrastructure/ssr` | SSR helpers (`createSsrApplication`) |
 
-See [`docs/archive/0.0.2/11-composition.md`](../../docs/archive/0.0.2/11-composition.md) §11.4.
+See [`docs/archive/0.0.2/11-composition.md`](https://github.com/sandlada/document-context/blob/main/docs/archive/0.0.2/11-composition.md) §11.4.
 
 ### SSR
 
@@ -141,22 +141,21 @@ Behaviour that the design corpus leaves to the implementation phase, decided her
 
 | Topic | Decision |
 | :--- | :--- |
-| Single vs. multi registrations | Two separate pools. `multi: true` registrations are collected by `injectAll` only; they never answer a single-value `inject` ([01-api.md](../../docs/archive/0.0.2/01-api.md) §1.4). |
-| `detail.callback` argument | The value, or a **Promise** of it when the provider's factory is asynchronous. Consumers use `await` ([10-events.md](../../docs/archive/0.0.2/10-events.md) §10.1.4). |
-| Cross-bundle resolution | The scope transport declares whether it is *authoritative*. The DOM transport is not — a token another bundle provides is invisible to the local index, so a miss asks the Context Protocol bus before becoming final ([14-ports.md](../../docs/archive/0.0.2/14-ports.md) §14.4). |
+| Single vs. multi registrations | Two separate pools. `multi: true` registrations are collected by `injectAll` only; they never answer a single-value `inject` ([01-api.md](https://github.com/sandlada/document-context/blob/main/docs/archive/0.0.2/01-api.md) §1.4). |
+| `detail.callback` argument | The value, or a **Promise** of it when the provider's factory is asynchronous. Consumers use `await` ([10-events.md](https://github.com/sandlada/document-context/blob/main/docs/archive/0.0.2/10-events.md) §10.1.4). |
+| Cross-bundle resolution | The scope transport declares whether it is *authoritative*. The DOM transport is not — a token another bundle provides is invisible to the local index, so a miss asks the Context Protocol bus before becoming final ([14-ports.md](https://github.com/sandlada/document-context/blob/main/docs/archive/0.0.2/14-ports.md) §14.4). |
 | Provider index | Lives on the **document**, not on the module, so two applications in one document see each other's providers and it disappears with the document. |
 | Initialization order | One microtask yield before the eager factories, so `update` calls made right after `mount` land in the seed state. Every real time behaviour still goes through the scheduler port. |
-| Root entry in Node | The default application is created lazily; the DOM adapter reads no DOM global at module evaluation time and throws an explicit `DocumentContextError` when the environment has no document ([16-packaging.md](../../docs/archive/0.0.2/16-packaging.md) §16.3.3). |
+| Root entry in Node | The default application is created lazily; the DOM adapter reads no DOM global at module evaluation time and throws an explicit `DocumentContextError` when the environment has no document ([16-packaging.md](https://github.com/sandlada/document-context/blob/main/docs/archive/0.0.2/16-packaging.md) §16.3.3). |
 
 ## Monorepo layout
 
 | Path | Role |
 | :--- | :--- |
-| [`packages/document-context`](.) | Canonical package of the next generation (`0.0.2-20261105.a`) |
-| [`packages/demo`](../demo) | Vite multi-page demo |
-| [`packages/site`](../site) | Starlight docs (legacy `0.0.1` snapshot) |
-| [`docs/archive/0.0.2`](../../docs/archive/0.0.2) | The design corpus for the next generation — **source of truth** |
-| [`docs/archive/0.0.2/REVIEW.md`](../../docs/archive/0.0.2/REVIEW.md) | Gap review and architecture recommendations for that corpus |
+| [`packages/document-context`](https://github.com/sandlada/document-context/tree/main/packages/document-context) | Canonical package (`@sandlada/document-context`) |
+| [`packages/site`](https://github.com/sandlada/document-context/tree/main/packages/site) | Starlight documentation site and interactive demos ([document-context.sandlada.com](https://document-context.sandlada.com/)) |
+| [`docs`](https://github.com/sandlada/document-context/tree/main/docs) | Narrative guides (`core-concepts`, `lifecycles`, `w3c-protocol`) synced to the documentation site |
+| [`docs/archive/0.0.2`](https://github.com/sandlada/document-context/tree/main/docs/archive/0.0.2) | Historical design corpus archive |
 
 ## Contributing
 
