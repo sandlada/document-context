@@ -31,19 +31,29 @@ describe('errors', () => {
         expect(toDocumentContextError(original, 'UNKNOWN_SERVICE', 'fallback')).toBe(original)
     })
 
+    it('[ERR #1] DocumentContextError 支援標準 ES2022 ErrorOptions.cause', () => {
+        const rootCause = new Error('root')
+        const error = new DocumentContextError('HOOK_ERROR', 'hook failed', { cause: rootCause })
+        expect(error.cause).toBe(rootCause)
+    })
+
     it('[ERR #1] toDocumentContextError 包裝未知值並保留原始 cause', () => {
-        const wrapped = toDocumentContextError(new Error('boom'), 'HOOK_ERROR', 'fallback')
+        const originalError = new Error('boom')
+        const wrapped = toDocumentContextError(originalError, 'HOOK_ERROR', 'fallback')
         expect(wrapped.code).toBe('HOOK_ERROR')
         expect(wrapped.message).toBe('boom')
+        expect(wrapped.cause).toBe(originalError)
         expect(wrapped.details?.['cause']).toBeInstanceOf(Error)
 
         const rawObject = { code: 503 }
         const wrappedObject = toDocumentContextError(rawObject, 'HOOK_ERROR', 'fallback')
         expect(wrappedObject.message).toBe('fallback')
+        expect(wrappedObject.cause).toBe(rawObject)
         expect(wrappedObject.details?.['cause']).toBe(rawObject)
 
         const wrappedString = toDocumentContextError('string-error', 'HOOK_ERROR', 'fallback')
         expect(wrappedString.message).toBe('fallback')
+        expect(wrappedString.cause).toBe('string-error')
         expect(wrappedString.details?.['cause']).toBe('string-error')
     })
 })

@@ -45,4 +45,23 @@ describe('ports contract', () => {
         expect(app.limits.maxPendingInjections).toBe(4)
         expect(app.limits.maxSuspendedSessions).toBe(2)
     })
+
+    it.each([
+        { label: '負數 maxPendingInjections', limits: { maxPendingInjections: -1 } },
+        { label: '負數 maxSuspendedSessions', limits: { maxSuspendedSessions: -5 } },
+        { label: 'NaN maxPendingInjections', limits: { maxPendingInjections: Number.NaN } },
+        { label: 'NaN maxSuspendedSessions', limits: { maxSuspendedSessions: Number.NaN } },
+        { label: '非整數 maxPendingInjections', limits: { maxPendingInjections: 1.5 } },
+        { label: '非整數 maxSuspendedSessions', limits: { maxSuspendedSessions: 2.25 } },
+        { label: 'Infinity maxPendingInjections', limits: { maxPendingInjections: Number.POSITIVE_INFINITY } },
+    ])('[PORT #6] 非法的 limits ($label) 以 INVALID_OPTIONS 拒絕', ({ limits }) => {
+        const adapter = createFakeHostAdapter()
+        expect(() => buildPorts({ host: adapter, limits })).toThrowError(DocumentContextError)
+        try {
+            buildPorts({ host: adapter, limits })
+            expect.unreachable('buildPorts should have thrown')
+        } catch (error) {
+            expect((error as DocumentContextError).code).toBe('INVALID_OPTIONS')
+        }
+    })
 })

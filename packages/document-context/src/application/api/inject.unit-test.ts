@@ -601,4 +601,128 @@ describe('inject', () => {
         resolveInner('inner')
         await expect(pending).resolves.toBe('inner')
     })
+
+    it('[SCOPE #8] 超過 stackTraceLimit 的深層非同步 inject 環仍以 CIRCULAR_DEPENDENCY 拒絕', async () => {
+        const a = defineToken<string>('public')('app:deep-async-a')
+        const b = defineToken<string>('public')('app:deep-async-b')
+        const { app, adapter } = createTestApplication()
+        const session = app.mount(
+            pipe(
+                createContext({}),
+                provide(
+                    a,
+                    async ({ inject }) => {
+                        for (let step = 0; step < 16; step += 1) {
+                            await Promise.resolve()
+                        }
+                        return inject(b)
+                    },
+                    { eager: true },
+                ),
+                provide(b, async ({ inject }) => {
+                    for (let step = 0; step < 16; step += 1) {
+                        await Promise.resolve()
+                    }
+                    return inject(a)
+                }),
+            ),
+        )(adapter.createHost())
+
+        await expect(session.ready).rejects.toMatchObject({ code: 'CIRCULAR_DEPENDENCY' })
+    })
+
+    it('[SCOPE #8] transient 與 prototype 重疊呼叫各自完成，但自身動態環仍以 CIRCULAR_DEPENDENCY 拒絕', async () => {
+        const transientToken = defineToken<number>('public')('app:inject-overlap-transient')
+        const prototypeToken = defineToken<number>('public')('app:inject-overlap-prototype')
+        const cyclicTransient = defineToken<string>('public')('app:cyclic-transient')
+        const { app, adapter } = createTestApplication()
+        let transientCalls = 0
+        let prototypeCalls = 0
+        let release: () => void = () => undefined
+        const gate = new Promise<void>((resolve) => {
+            release = resolve
+        })
+
+        const host = adapter.createHost()
+        const session = app.mount(
+            pipe(
+                createContext({}),
+                provide(transientToken, async () => {
+                    transientCalls += 1
+                    const id = transientCalls
+                    await gate
+                    return id
+                }, { lifecycle: 'transient' }),
+                provide(prototypeToken, async () => {
+                    prototypeCalls += 1
+                    const id = prototypeCalls
+                    await gate
+                    return id
+                }, { lifecycle: 'prototype' }),
+                provide(
+                    cyclicTransient,
+                    async ({ inject }) => {
+                        await Promise.resolve()
+                        return inject(cyclicTransient)
+                    },
+                    { lifecycle: 'transient' },
+                ),
+            ),
+        )(host)
+        await session.ready
+
+        const t1 = app.inject(transientToken)(host)
+        const t2 = app.inject(transientToken)(host)
+        const p1 = app.inject(prototypeToken)(host)
+        const p2 = app.inject(prototypeToken)(host)
+        release()
+
+        await expect(Promise.all([t1, t2])).resolves.toEqual([1, 2])
+        await expect(Promise.all([p1, p2])).resolves.toEqual([1, 2])
+        await expect(app.inject(cyclicTransient)(host)).rejects.toMatchObject({
+            code: 'CIRCULAR_DEPENDENCY',
+        })
+    })
+
+    it('[SCOPE #8] Error.stack 不可用時工廠動態 inject 環仍以 CIRCULAR_DEPENDENCY 拒絕', async () => {
+        const a = defineToken<string>('public')('app:nostack-a')
+        const b = defineToken<string>('public')('app:nostack-b')
+        const { app, adapter } = createTestApplication()
+        const errorCtor = Error as ErrorConstructor & { prepareStackTrace?: unknown; stackTraceLimit?: number }
+        const hadPrepare = Object.prototype.hasOwnProperty.call(errorCtor, 'prepareStackTrace')
+        const prevPrepare = errorCtor.prepareStackTrace
+        const prevLimit = errorCtor.stackTraceLimit
+
+        try {
+            errorCtor.prepareStackTrace = () => undefined
+            errorCtor.stackTraceLimit = 0
+
+            const session = app.mount(
+                pipe(
+                    createContext({}),
+                    provide(
+                        a,
+                        async ({ inject }) => {
+                            await Promise.resolve()
+                            return inject(b)
+                        },
+                        { eager: true },
+                    ),
+                    provide(b, async ({ inject }) => {
+                        await Promise.resolve()
+                        return inject(a)
+                    }),
+                ),
+            )(adapter.createHost())
+
+            await expect(session.ready).rejects.toMatchObject({ code: 'CIRCULAR_DEPENDENCY' })
+        } finally {
+            if (hadPrepare) {
+                errorCtor.prepareStackTrace = prevPrepare
+            } else {
+                Reflect.deleteProperty(errorCtor, 'prepareStackTrace')
+            }
+            errorCtor.stackTraceLimit = prevLimit
+        }
+    })
 })

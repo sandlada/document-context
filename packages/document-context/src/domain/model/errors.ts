@@ -39,7 +39,7 @@ export type ErrorCode =
     | 'PENDING_LIMIT_EXCEEDED'
     | 'FOREIGN_SESSION'
 
-export interface DocumentContextErrorOptions {
+export interface DocumentContextErrorOptions extends ErrorOptions {
     readonly details?: Readonly<Record<string, unknown>>
     readonly dropped?: number
 }
@@ -58,7 +58,10 @@ export class DocumentContextError extends Error {
     readonly dropped: number | undefined
 
     constructor(code: ErrorCode, message: string, options?: DocumentContextErrorOptions) {
-        super(message)
+        super(
+            message,
+            options !== undefined && 'cause' in options ? { cause: options.cause } : undefined,
+        )
         this.name = 'DocumentContextError'
         this.code = code
         this.details = options?.details
@@ -82,7 +85,7 @@ export function isDocumentContextError(value: unknown): value is DocumentContext
  * @param value - The caught value.
  * @param code - The code to use when `value` is not already a `DocumentContextError`.
  * @param message - The message used when `value` is not an `Error`.
- * @returns A `DocumentContextError` carrying the original value in `details.cause`.
+ * @returns A `DocumentContextError` carrying the original value in `cause` and `details.cause`.
  */
 export function toDocumentContextError(
     value: unknown,
@@ -93,5 +96,8 @@ export function toDocumentContextError(
         return value
     }
     const errorMessage = value instanceof Error ? value.message : message
-    return new DocumentContextError(code, errorMessage, { details: { cause: value } })
+    return new DocumentContextError(code, errorMessage, {
+        cause: value,
+        details: { cause: value },
+    })
 }

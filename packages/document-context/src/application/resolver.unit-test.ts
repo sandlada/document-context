@@ -3,7 +3,13 @@ import { createContext, pipe } from '../domain/model/blueprint'
 import { defineToken } from '../domain/model/token'
 import type { ContextRequestDetail } from '../domain/ports/scope-transport'
 import { provide } from './api/provide'
-import { createRequestHandler, detectUsesCycle } from './resolver'
+import {
+    createRequestHandler,
+    detectUsesCycle,
+    joinsInFlight,
+    resolveProviderValue,
+    resolveUsedValue,
+} from './resolver'
 import type { SessionRuntime } from './session'
 import { createTestApplication } from './testing/fakes'
 
@@ -132,5 +138,139 @@ describe('context request handler', () => {
         )(childHost)
 
         await expect(childSession.ready).rejects.toMatchObject({ code: 'UNKNOWN_SERVICE' })
+    })
+
+    it('[SCOPE #8] joinsInFlight 依明確的 ancestors 集合判斷 starting 會話是否可加入', async () => {
+        const { app, adapter } = createTestApplication()
+        let releaseMount: () => void = () => undefined
+        const mountGate = new Promise<void>((resolve) => {
+            releaseMount = resolve
+        })
+        const token = defineToken<string>('public')('app:inflight-ancestors')
+        const startingHost = adapter.createHost()
+        const startingSession = app.mount(
+            pipe(
+                createContext({}),
+                provide(token, async () => {
+                    await mountGate
+                    return 'starting-value'
+                }, { eager: true }),
+            ),
+        )(startingHost) as SessionRuntime
+        await Promise.resolve()
+        expect(startingSession.status).toBe('starting')
+
+        const registration = startingSession.blueprint.providers[0]!
+        expect(joinsInFlight(startingSession, registration)).toBe(false)
+        expect(joinsInFlight(startingSession, registration, new Set([registration]))).toBe(true)
+
+        releaseMount()
+        await startingSession.ready
+    })
+
+    it('[SCOPE #8] Error.stack 不可用時 resolveUsedValue 仍以 ancestors 偵測環', async () => {
+        const { app, adapter } = createTestApplication()
+        const token = defineToken<string>('public')('app:no-stack-cycle')
+        const host = adapter.createHost()
+        let releaseFactory: () => void = () => undefined
+        const gate = new Promise<void>((resolve) => {
+            releaseFactory = resolve
+        })
+        const session = app.mount(
+            pipe(
+                createContext({}),
+                provide(token, async () => {
+                    await gate
+                    return 'ok'
+                }),
+            ),
+        )(host) as SessionRuntime
+        await session.ready
+
+        const registration = session.blueprint.providers[0]!
+        const pending = app.inject(token)(session)
+        await Promise.resolve()
+
+        const errorCtor = Error as ErrorConstructor & { prepareStackTrace?: unknown; stackTraceLimit?: number }
+        const hadPrepare = Object.prototype.hasOwnProperty.call(errorCtor, 'prepareStackTrace')
+        const prevPrepare = errorCtor.prepareStackTrace
+        const prevLimit = errorCtor.stackTraceLimit
+        try {
+            errorCtor.prepareStackTrace = () => undefined
+            errorCtor.stackTraceLimit = 0
+            await expect(
+                resolveUsedValue(
+                    session.owner,
+                    session,
+                    token,
+                    undefined,
+                    new Set([registration]),
+                ),
+            ).rejects.toMatchObject({ code: 'CIRCULAR_DEPENDENCY' })
+        } finally {
+            if (hadPrepare) {
+                errorCtor.prepareStackTrace = prevPrepare
+            } else {
+                Reflect.deleteProperty(errorCtor, 'prepareStackTrace')
+            }
+            errorCtor.stackTraceLimit = prevLimit
+            releaseFactory()
+            await pending
+        }
+    })
+
+    it('[SCOPE #8] transient 與 prototype 工廠在無環重疊呼叫時可並行，含於 ancestors 時拒絕環', async () => {
+        const { app, adapter } = createTestApplication()
+        const transientToken = defineToken<number>('public')('app:overlap-transient')
+        const prototypeToken = defineToken<number>('public')('app:overlap-prototype')
+        let transientCalls = 0
+        let prototypeCalls = 0
+        let releaseTransient: () => void = () => undefined
+        let releasePrototype: () => void = () => undefined
+        const transientGate = new Promise<void>((resolve) => {
+            releaseTransient = resolve
+        })
+        const prototypeGate = new Promise<void>((resolve) => {
+            releasePrototype = resolve
+        })
+
+        const session = app.mount(
+            pipe(
+                createContext({}),
+                provide(transientToken, async () => {
+                    transientCalls += 1
+                    const current = transientCalls
+                    await transientGate
+                    return current
+                }, { lifecycle: 'transient' }),
+                provide(prototypeToken, async () => {
+                    prototypeCalls += 1
+                    const current = prototypeCalls
+                    await prototypeGate
+                    return current
+                }, { lifecycle: 'prototype' }),
+            ),
+        )(adapter.createHost()) as SessionRuntime
+        await session.ready
+
+        const transientReg = session.blueprint.providers[0]!
+        const prototypeReg = session.blueprint.providers[1]!
+
+        const t1 = resolveProviderValue(session.owner, session, transientReg)
+        const t2 = resolveProviderValue(session.owner, session, transientReg)
+        const p1 = resolveProviderValue(session.owner, session, prototypeReg)
+        const p2 = resolveProviderValue(session.owner, session, prototypeReg)
+
+        await expect(
+            resolveProviderValue(session.owner, session, transientReg, undefined, new Set([transientReg])),
+        ).rejects.toMatchObject({ code: 'CIRCULAR_DEPENDENCY' })
+        await expect(
+            resolveProviderValue(session.owner, session, prototypeReg, undefined, new Set([prototypeReg])),
+        ).rejects.toMatchObject({ code: 'CIRCULAR_DEPENDENCY' })
+
+        releaseTransient()
+        releasePrototype()
+        await expect(Promise.all([t1, t2])).resolves.toEqual([1, 2])
+        await expect(Promise.all([p1, p2])).resolves.toEqual([1, 2])
     })
 })

@@ -21,6 +21,8 @@ import type {
 import type { SessionRuntime } from './session'
 import { waitForProvider, type ProviderWait } from './scopes/provider-waits'
 
+const EMPTY_ANCESTORS: ReadonlySet<ProviderRegistration> = new Set()
+
 /** A provider group of one host, used by `injectAll`. */
 export interface MultiGroup {
     /** The session owning the registrations. */
@@ -207,16 +209,18 @@ export function findInFlightRegistration(
  *
  * @param session - The session that owns the factory.
  * @param registration - The in-flight registration.
+ * @param ancestors - Active provider registrations on the current call chain.
  * @returns `true` when the caller should join the in-flight promise.
  */
 export function joinsInFlight(
     session: SessionRuntime<any>,
     registration: ProviderRegistration,
+    ancestors: ReadonlySet<ProviderRegistration> = EMPTY_ANCESTORS,
 ): boolean {
     if (session.status === 'active') {
         return true
     }
-    return factoryIsAncestor(registration)
+    return ancestors.has(registration)
 }
 
 /**
@@ -579,6 +583,7 @@ export function probeForeignBeforeLocal(
  * @param registration - The local provider registration.
  * @param token - The requested token.
  * @param requestedBy - The provider waiting on this dependency, when applicable.
+ * @param ancestors - Active provider registrations on the current call chain.
  * @returns The resolved value.
  */
 export function resolveSingleCandidate(
@@ -589,6 +594,7 @@ export function resolveSingleCandidate(
     registration: ProviderRegistration,
     token: TokenLike,
     requestedBy?: ProviderWait,
+    ancestors: ReadonlySet<ProviderRegistration> = EMPTY_ANCESTORS,
 ): Promise<unknown> {
     if (matchedSession.adapterHost !== from) {
         const probe = probeForeignBeforeLocal(runtime, from, matchedSession, token)
@@ -596,57 +602,7 @@ export function resolveSingleCandidate(
             return Promise.resolve(probe.value)
         }
     }
-    return resolveProviderValue(runtime, session, registration, requestedBy)
-}
-
-const factoryMarkers = new WeakMap<ProviderRegistration, string>()
-let factoryMarkerSerial = 0
-
-/**
- * A name that shows up on the async stack while this registration's factory is running.
- * An outside caller joining an in-flight promise does not have this frame; a factory that
- * awaited and then called back into the same registration does.
- *
- * @param registration - The registration whose factory is running.
- * @returns The marker.
- */
-function factoryMarker(registration: ProviderRegistration): string {
-    let marker = factoryMarkers.get(registration)
-    if (marker === undefined) {
-        factoryMarkerSerial += 1
-        marker = `documentContextFactory#${factoryMarkerSerial}`
-        factoryMarkers.set(registration, marker)
-    }
-    return marker
-}
-
-/**
- * Whether `registration`'s factory is an ancestor of the current call.
- *
- * @param registration - The registration being requested again.
- * @returns `true` when the wait has circled back to that factory.
- */
-interface StackLimitHolder {
-    stackTraceLimit?: number | undefined
-}
-
-function factoryIsAncestor(registration: ProviderRegistration): boolean {
-    const errorCtor = Error as unknown as StackLimitHolder
-    const previousLimit = errorCtor.stackTraceLimit
-    if (typeof previousLimit === 'number') {
-        errorCtor.stackTraceLimit = Number.POSITIVE_INFINITY
-    }
-    const stack = new Error().stack
-    if (typeof previousLimit === 'number') {
-        errorCtor.stackTraceLimit = previousLimit
-    }
-    if (stack === undefined) {
-        return false
-    }
-    const marker = factoryMarker(registration)
-    return stack.includes(`${marker} `)
-        || stack.includes(`${marker}(`)
-        || stack.includes(`${marker}@`)
+    return resolveProviderValue(runtime, session, registration, requestedBy, ancestors)
 }
 
 function followSessionAbort(
@@ -708,6 +664,7 @@ function disposalError(session: SessionRuntime<any>): DocumentContextError {
  * @param session - The session the registration belongs to.
  * @param registration - The registration.
  * @param requestedBy - The provider waiting on this dependency, when applicable.
+ * @param ancestors - Active provider registrations on the current call chain.
  * @returns The value.
  */
 export function resolveProviderValue(
@@ -715,12 +672,13 @@ export function resolveProviderValue(
     session: SessionRuntime<any>,
     registration: ProviderRegistration,
     requestedBy?: ProviderWait,
+    ancestors: ReadonlySet<ProviderRegistration> = EMPTY_ANCESTORS,
 ): Promise<unknown> {
     if (session.abortSignal.aborted) {
         return Promise.reject(disposalError(session))
     }
     const resolve = (): Promise<unknown> => followSessionAbort(
-        session, produceProviderValue(runtime, session, registration, requestedBy === undefined),
+        session, produceProviderValue(runtime, session, registration, ancestors),
     )
     return requestedBy === undefined
         ? resolve()
@@ -731,30 +689,34 @@ async function produceProviderValue(
     runtime: ApplicationRuntime,
     session: SessionRuntime<any>,
     registration: ProviderRegistration,
-    checkLegacyStack: boolean,
+    ancestors: ReadonlySet<ProviderRegistration>,
 ): Promise<unknown> {
     if (registration.lifecycle === 'transient' || registration.lifecycle === 'prototype') {
-        return runFactory(runtime, session, registration, checkLegacyStack)
+        return runFactory(runtime, session, registration, ancestors)
     }
-    if (checkLegacyStack && session.resolving.has(registration) && factoryIsAncestor(registration)) {
+    if (session.resolving.has(registration) && ancestors.has(registration)) {
         throw new DocumentContextError(
             'CIRCULAR_DEPENDENCY',
             `Circular dependency detected for token "${tokenName(registration.token)}".`,
             { details: { token: tokenName(registration.token) } },
         )
     }
-    return session.providerCache.resolve(registration, () => runFactory(runtime, session, registration, checkLegacyStack))
+    return session.providerCache.resolve(registration, () => runFactory(runtime, session, registration, ancestors))
 }
 
 async function resolveDeclaredUses(
     runtime: ApplicationRuntime,
     session: SessionRuntime<any>,
     registration: ProviderRegistration,
+    ancestors: ReadonlySet<ProviderRegistration>,
 ): Promise<ReadonlyMap<TokenLike, unknown>> {
     try {
         const resolved = new Map<TokenLike, unknown>()
         for (const used of registration.uses) {
-            resolved.set(used, await resolveUsedValue(runtime, session, used, session.providerWait(registration)))
+            resolved.set(
+                used,
+                await resolveUsedValue(runtime, session, used, session.providerWait(registration), ancestors),
+            )
         }
         session.usedValues.set(registration, resolved)
         return resolved
@@ -767,13 +729,13 @@ async function runFactory(
     runtime: ApplicationRuntime,
     session: SessionRuntime<any>,
     registration: ProviderRegistration,
-    checkLegacyStack: boolean,
+    ancestors: ReadonlySet<ProviderRegistration>,
 ): Promise<unknown> {
     const token = registration.token
     if (session.resolving.has(registration)) {
         const overlappingFactory =
             (registration.lifecycle === 'transient' || registration.lifecycle === 'prototype')
-            && (!checkLegacyStack || !factoryIsAncestor(registration))
+            && !ancestors.has(registration)
         if (!overlappingFactory) {
             throw new DocumentContextError(
                 'CIRCULAR_DEPENDENCY',
@@ -782,6 +744,8 @@ async function runFactory(
             )
         }
     }
+    const nextAncestors = new Set(ancestors)
+    nextAncestors.add(registration)
     session.resolving.add(registration)
     session.resolvingDepth.set(registration, (session.resolvingDepth.get(registration) ?? 0) + 1)
     let running = true
@@ -795,7 +759,7 @@ async function runFactory(
         } else {
             let inflight = session.pendingUses.get(registration)
             if (inflight === undefined) {
-                inflight = resolveDeclaredUses(runtime, session, registration)
+                inflight = resolveDeclaredUses(runtime, session, registration, nextAncestors)
                 session.pendingUses.set(registration, inflight)
             }
             resolved = new Map(await inflight)
@@ -808,7 +772,10 @@ async function runFactory(
                     throw disposalError(session)
                 }
                 const source = running ? session.providerWait(registration) : undefined
-                return await followSessionAbort(session, resolveUsedValue(runtime, session, requested, source)) as U
+                return await followSessionAbort(
+                    session,
+                    resolveUsedValue(runtime, session, requested, source, nextAncestors),
+                ) as U
             },
             use: <U>(requested: TokenLike<U>): U => {
                 if (!resolved.has(requested)) {
@@ -821,17 +788,7 @@ async function runFactory(
                 return resolved.get(requested) as U
             },
         }
-        const marker = factoryMarker(registration)
-        const drive: Record<string, () => Promise<unknown>> = {
-            async [marker](): Promise<unknown> {
-                return await registration.factory(tools)
-            },
-        }
-        const run = drive[marker]
-        if (run === undefined) {
-            return await registration.factory(tools)
-        }
-        return await run()
+        return await registration.factory(tools)
     } finally {
         running = false
         const depth = (session.resolvingDepth.get(registration) ?? 1) - 1
@@ -895,6 +852,7 @@ function nearestStartingProvider(
  * @param session - The session that declares the dependency.
  * @param token - The declared token.
  * @param requestedBy - The provider waiting on this dependency, when applicable.
+ * @param ancestors - Active provider registrations on the current call chain.
  * @returns The value.
  * @throws A `DocumentContextError` with code `UNKNOWN_SERVICE` when the token cannot be resolved.
  */
@@ -903,12 +861,13 @@ export async function resolveUsedValue(
     session: SessionRuntime<any>,
     token: TokenLike,
     requestedBy?: ProviderWait,
+    ancestors: ReadonlySet<ProviderRegistration> = EMPTY_ANCESTORS,
 ): Promise<unknown> {
     const own = lastSingleRegistration(session, token)
     if (own !== undefined) {
         const owned = runtime.singletons.resolveSingle(session, own)
         if (owned !== undefined) {
-            return resolveProviderValue(runtime, owned.session, owned.registration, requestedBy)
+            return resolveProviderValue(runtime, owned.session, owned.registration, requestedBy, ancestors)
         }
     }
     const starting = nearestStartingProvider(runtime, session, token)
@@ -921,6 +880,7 @@ export async function resolveUsedValue(
             starting.registration,
             token,
             requestedBy,
+            ancestors,
         )
     }
     const location = locateSingle(runtime, session.adapterHost, token, session)
@@ -933,6 +893,7 @@ export async function resolveUsedValue(
             location.registration,
             token,
             requestedBy,
+            ancestors,
         )
     }
     if (location.kind === 'foreign' || !runtime.ports.host.scope.authoritative) {

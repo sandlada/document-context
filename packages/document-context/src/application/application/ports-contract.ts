@@ -35,7 +35,7 @@ export interface ApplicationOptions<
  *
  * @param options - The application options.
  * @returns The resolved ports and limits.
- * @throws A `DocumentContextError` with code `INVALID_OPTIONS` when the host adapter is incomplete.
+ * @throws A `DocumentContextError` with code `INVALID_OPTIONS` when the host adapter is incomplete or a limit is invalid.
  */
 export function buildPorts<THost extends Host, TTarget>(options: ApplicationOptions<THost, TTarget>): {
     ports: ApplicationPorts
@@ -57,13 +57,33 @@ export function buildPorts<THost extends Host, TTarget>(options: ApplicationOpti
         )
     }
     const limits: ApplicationLimits = Object.freeze({
-        maxSuspendedSessions:
-            options.limits?.maxSuspendedSessions ?? DEFAULT_LIMITS.maxSuspendedSessions,
-        maxPendingInjections:
-            options.limits?.maxPendingInjections ?? DEFAULT_LIMITS.maxPendingInjections,
+        maxSuspendedSessions: resolveLimit(
+            'maxSuspendedSessions',
+            options.limits?.maxSuspendedSessions,
+            DEFAULT_LIMITS.maxSuspendedSessions,
+        ),
+        maxPendingInjections: resolveLimit(
+            'maxPendingInjections',
+            options.limits?.maxPendingInjections,
+            DEFAULT_LIMITS.maxPendingInjections,
+        ),
     })
     const ports: ApplicationPorts = options.ssr === undefined
         ? { host }
         : { host, ssr: options.ssr }
     return { ports, limits }
+}
+
+function resolveLimit(name: keyof ApplicationLimits, value: unknown, fallback: number): number {
+    if (value === undefined) {
+        return fallback
+    }
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+        throw new DocumentContextError(
+            'INVALID_OPTIONS',
+            `Application limit "${name}" must be a non-negative integer.`,
+            { details: { limit: name, value } },
+        )
+    }
+    return value === 0 ? 0 : value
 }

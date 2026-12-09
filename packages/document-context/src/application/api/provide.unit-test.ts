@@ -158,13 +158,13 @@ describe('provide', () => {
                 createContext({}),
                 provide(
                     a,
-                    async ({ session: current }) => {
+                    async ({ inject }) => {
                         await Promise.resolve()
-                        return app.inject(b)(current)
+                        return inject(b)
                     },
                     { eager: true },
                 ),
-                provide(b, ({ session: current }) => app.inject(a)(current)),
+                provide(b, ({ inject }) => inject(a)),
             ),
         )(adapter.createHost())
 
@@ -215,7 +215,7 @@ describe('provide', () => {
         }
     }, 750)
 
-    it('[SCOPE #8] 元素目標注入 starting 中的自己以 CIRCULAR_DEPENDENCY 拒絕', async () => {
+    it('[SCOPE #8] 工廠非同步 inject starting 中的自己以 CIRCULAR_DEPENDENCY 拒絕', async () => {
         const token = defineToken<string>('public')('app:self-element')
         const { app, adapter } = createTestApplication()
         const host = adapter.createHost()
@@ -224,9 +224,9 @@ describe('provide', () => {
                 createContext({}),
                 provide(
                     token,
-                    async ({ session: current }) => {
+                    async ({ inject }) => {
                         await Promise.resolve()
-                        return app.inject(token)(current.host.native())
+                        return inject(token)
                     },
                     { eager: true },
                 ),
@@ -280,7 +280,7 @@ describe('provide', () => {
         const { app, adapter } = createTestApplication()
         const blueprint = pipe(
             createContext({}),
-            provide(self, ({ session }) => app.inject(self)(session), { eager: true }),
+            provide(self, ({ inject }) => inject(self), { eager: true }),
         )
         const session = app.mount(blueprint)(adapter.createHost())
 
