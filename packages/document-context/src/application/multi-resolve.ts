@@ -3,7 +3,7 @@
  */
 
 import type { ApplicationRuntime, InjectDirection, MultiCaptureGroup } from './context'
-import { resolveProviderValue } from './resolver'
+import { resolveProviderValue } from './resolution/factory-runner'
 
 /**
  * Resolve captured local and foreign multi-value groups in the requested scope order.

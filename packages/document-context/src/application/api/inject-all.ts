@@ -18,7 +18,7 @@ import { assertOwnedSession } from '../application/isolation'
 import { createPendingRequest, retryPendingRequest } from '../pending'
 import { followInjectionTarget } from '../injection-target'
 import { resolveCapturedMultiGroups } from '../multi-resolve'
-import { collectInterleavedMultiGroups } from '../resolver'
+import { collectInterleavedMultiGroups } from '../resolution/protocol-bridge'
 import { completeOnUnsubscribe } from './complete-on-unsubscribe'
 
 /** Options for `injectAll` / `injectAll$`. */
