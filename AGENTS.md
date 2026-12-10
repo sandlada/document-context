@@ -13,6 +13,7 @@ Engineering rules for `@sandlada/document-context`.
 - **Fail fast within the public contract.** Throw or reject with an explicit `Error` when a precondition fails, as specified. Avoid swallowing errors or substituting defaults for invalid state. Preserve documented no-ops and error codes.
 - **Compatibility.** Follow the documented host contracts in adapters. Keep retired APIs removed and avoid adding polyfills or compatibility aliases.
 - **Version control.** Stage only files in scope. Push only on explicit request.
+- **Versioning.** Use the `x.y.z-yyyymmdd.alphabet` format, where `alphabet` (`a`, `b`, `c`, `d`, ...) denotes same-day iterations for the same version and date (for example `0.0.1-20270101.a`, `0.0.1-20270101.b`, `0.0.1-20270101.c`), always starting with `a`.
 
 ## Document Context
 
